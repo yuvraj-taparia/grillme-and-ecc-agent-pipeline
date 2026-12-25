@@ -1,0 +1,11 @@
+{
+  "name": "ideamill",
+  "version": "0.1.0",
+  "description": "Type one idea. A team of agents researches, plans, builds, tests and previews it.",
+  "type": "module",
+  "bin": { "ideamill": "bin/ideamill.js" },
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/*.test.js" },
+  "license": "MIT",
+  "private": true
+}
