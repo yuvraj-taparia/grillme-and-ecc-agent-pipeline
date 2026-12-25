@@ -41,7 +41,7 @@ async function play({ role, prompt, cwd }) {
     case 'planner': {
       if (scene.improve) return { name: 'Greeter', pitch: 'Says hello better.', spec: '# Greeter\n\nIt greets.', needs_a_human: [], main_job, tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
       const bad = counted('plans') < (scene.badPlans ?? 0);
-      return { name: 'Greeter', pitch: 'Says hello.', spec: '# Greeter\n\nIt greets.', needs_a_human: ['Buy a domain'], main_job, tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
+      return { name: scene.name ?? 'Greeter', pitch: 'Says hello.', spec: '# Greeter\n\nIt greets.', needs_a_human: ['Buy a domain'], main_job, tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
     }
     case 'builder':
     case 'debugger':

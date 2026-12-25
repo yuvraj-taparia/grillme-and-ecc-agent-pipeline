@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { run as exec } from '../src/proc.js';
 import { loadRun, paths, runningPid } from '../src/store.js';
 import { slug } from '../src/cli.js';
-import { fake, here, tmp, write } from './helpers.js';
+import { fake, here, standInNotifier, tmp, write } from './helpers.js';
 
 const PROGRAM = path.join(here, '../bin/ideamill.js');
 
@@ -21,14 +21,21 @@ function setup(t, { signedIn = true, missing = [], scene = {} } = {}) {
     'state.json': JSON.stringify({ signedIn, log: [], issues: [], prs: [], releases: [], labels: [], runs: [{ status: 'completed', conclusion: 'success' }] }),
     'scene.json': JSON.stringify(scene),
   });
+  if (!missing.includes('notifier')) standInNotifier(bin);
   // Only these real programs can be found, so a test can never reach the real claude, gh or vercel.
   for (const name of ['node', 'npm', 'npx', 'git', 'sh', 'env']) fs.symlinkSync(execFileSync('which', [name], { encoding: 'utf8' }).trim(), path.join(bin, name));
   const env = {
     PATH: bin, HOME: home, XDG_CACHE_HOME: path.join(home, 'cache'), IDEAMILL_BROWSER: process.execPath,
-    FAKE_CLAUDE: path.join(here, 'fakes/team.mjs'), FAKE_SCENE: path.join(home, 'scene.json'), FAKE_CALLS_FILE: path.join(home, 'calls.jsonl'), FAKE_GITHUB: home, FAKE_VERCEL: home,
+    FAKE_CLAUDE: path.join(here, 'fakes/team.mjs'), FAKE_SCENE: path.join(home, 'scene.json'), FAKE_CALLS_FILE: path.join(home, 'calls.jsonl'), FAKE_GITHUB: home, FAKE_VERCEL: home, FAKE_NOTES: path.join(home, 'notes.jsonl'),
   };
   const ideamill = (args, more = {}) => exec(process.execPath, [PROGRAM, ...args], { cwd: home, env: { ...env, ...more.env }, input: more.input, timeoutMs: 110_000 });
-  return { home, ideamill };
+  // Each notification shown, as [title, text].
+  const notes = () => {
+    if (!fs.existsSync(env.FAKE_NOTES)) return [];
+    const sent = fs.readFileSync(env.FAKE_NOTES, 'utf8').trim().split('\n').map(JSON.parse);
+    return sent.map((args) => (process.platform === 'darwin' ? [args.at(-1), args.at(-2)] : args.slice(-2)));
+  };
+  return { home, ideamill, notes };
 }
 
 describe('cli', { concurrency: 4 }, () => {
@@ -158,6 +165,56 @@ describe('cli', { concurrency: 4 }, () => {
     for (let i = 0; i < 50 && runningPid(dir); i += 1) await sleep(100);
     assert.equal(runningPid(dir), null);
     assert.doesNotMatch((await ideamill(['status', 'out'])).stdout, /Waiting for Claude/);
+  });
+
+  const quiet = ['--alone', '--local', '--no-preview', '--dir', 'out'];
+
+  test('a finished run shows one notification with the name and the verdict', async (t) => {
+    const { ideamill, notes } = setup(t);
+    assert.equal((await ideamill(['make', 'greeting app', ...quiet])).code, 0);
+    assert.deepEqual(notes(), [['Greeter', 'Ready']]);
+  });
+
+  test('a problem shows a short reason, and stopping it yourself shows nothing', async (t) => {
+    const broke = setup(t, { scene: { cost: 1 } });
+    assert.equal((await broke.ideamill(['make', 'greeting app', ...quiet, '--budget', '3'])).code, 1);
+    assert.equal(broke.notes().length, 1);
+    assert.match(broke.notes()[0][1], /^Stopped: .*spending limit/);
+
+    const { home, ideamill, notes } = setup(t, { scene: { limit: "You've hit your usage limit" } });
+    await ideamill(['make', 'greeting app', '--detach', ...quiet]);
+    const dir = path.join(home, 'out');
+    for (let i = 0; i < 100 && !loadRun(dir).wait?.since; i += 1) await sleep(100);
+    assert.equal((await ideamill(['stop', 'out'])).code, 0);
+    for (let i = 0; i < 100 && runningPid(dir); i += 1) await sleep(100);
+    assert.deepEqual(notes(), []);
+  });
+
+  test('waiting questions are counted when there is time to answer them', async (t) => {
+    const { ideamill, notes } = setup(t);
+    const r = await ideamill(['make', 'greeting app', '--wait', '0.01', '--local', '--no-preview', '--dir', 'out']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(notes(), [['out', '1 question is waiting for your answer.'], ['Greeter', 'Ready']]);
+  });
+
+  test('a notification command that is missing, fails or hangs changes nothing', async (t) => {
+    for (const [mode, missing, shown] of [['', ['notifier'], 0], ['fail', [], 1], ['hang', [], 1]]) {
+      const { ideamill, notes } = setup(t, { missing });
+      const r = await ideamill(['make', 'greeting app', ...quiet], { env: { FAKE_NOTIFY: mode } });
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(r.stderr, '');
+      assert.match(r.stdout, /: Ready/);
+      assert.equal(notes().length, shown, mode);
+    }
+  });
+
+  test('a name full of shell tricks is shown as it is and runs nothing', async (t) => {
+    const name = '-n "Bill" \'s\' $(touch pwned) `touch pwned`; $HOME';
+    const { home, ideamill, notes } = setup(t, { scene: { name } });
+    const r = await ideamill(['make', 'greeting app', ...quiet]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(notes(), [[name, 'Ready']]);
+    assert.deepEqual(fs.readdirSync(home, { recursive: true }).filter((f) => f.endsWith('pwned')), []);
   });
 
   test('a run in the background can be stopped, and says why it is not running', async (t) => {

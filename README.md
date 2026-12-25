@@ -39,6 +39,8 @@ Agents do the work, but a program runs them, and it does not take their word for
 - It stops at your spending limit, and saves after every step so it can carry on later.
 - If Claude is down or you reach a usage limit, it waits and carries on by itself, for at most
   24 hours in total. A sign-in or billing problem stops it at once and says what to do.
+- A notification appears on your computer when it finishes, stops on a problem or has questions
+  for you (`osascript` on macOS, `notify-send` on Linux). Nothing is sent anywhere else.
 
 **It never makes your product public.** That takes `ideamill publish`, run by you, with a
 typed confirmation.

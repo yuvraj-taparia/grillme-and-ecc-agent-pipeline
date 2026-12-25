@@ -29,10 +29,12 @@ const order = Object.keys(stages);
 const READING = 'reading'; // a clean copy of an existing project, for the ones who only need to look
 
 /** Takes a run from wherever it was left to the end, saving after every step. */
-export async function conduct(dir, { say = () => {}, signal, input, output, options = {}, tools = {} } = {}) {
+export async function conduct(dir, { say = () => {}, notify = () => {}, signal, input, output, options = {}, tools = {} } = {}) {
   const unlock = lockRun(dir);
   try {
     const run = loadRun(dir);
+    // Never awaited, so a slow notification holds nothing up.
+    const tell = (text) => void notify(run.name ?? path.basename(run.dir), text);
     await clearLeftovers(run);
     const { retry, ...changes } = options;
     delete run.paused;
@@ -44,7 +46,7 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
     const budget = new Budget({ limit: run.options.budget, spent: run.spend.total });
     const git = gitFor(run, { signal, worktrees: tools.worktrees });
     const agent = createAgent({ run, budget, signal, bin: tools.claude, model: run.options.model, env: agentEnv(env), browser: findBrowser(), retryDelays: tools.retryDelays, clock: tools.clock, say });
-    const ctx = { run, git, agent, say, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
+    const ctx = { run, git, agent, say, tell, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
     ctx.host = createHost(run.options.host, { run, git, signal, ghBin: tools.gh, env: ctx.env, retryMs: tools.retryMs });
     ctx.fixtures = (cwd) => writeCi(run, cwd);
 
@@ -62,11 +64,13 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
       await judge(run, gitFor(run)); // without the signal: after a stop it would refuse to run
       saveRun(run);
       writeReport(run, { paused: e.message });
+      if (!signal?.aborted) tell(`Stopped: ${e.message.split('\n')[0]}`); // whoever pressed stop already knows
       throw e;
     }
     await judge(run, git);
     saveRun(run);
     writeReport(run);
+    tell(run.verdict);
     return run;
   } finally {
     unlock();
@@ -152,7 +156,7 @@ function tryAgain(run) {
 }
 
 async function grill(ctx) {
-  const { run, agent, say, signal, input, output } = ctx;
+  const { run, agent, say, tell, signal, input, output } = ctx;
   const cwd = await readingRoom(ctx);
   if (!run.questions) {
     run.questions = await askQuestions(agent, about(run), cwd);
@@ -160,6 +164,10 @@ async function grill(ctx) {
   if (!run.answers) run.askUntil = Date.now() + run.options.waitMinutes * 60_000; // starts again after a stop
   saveRun(run);
   say(`${run.questions.length} questions are ready.`);
+  const asked = run.questions.length;
+  if (asked && !run.answers && run.options.waitMinutes > 0 && !fs.existsSync(paths(run.dir).answers)) {
+    tell(`${asked} ${asked === 1 ? 'question is' : 'questions are'} waiting for your answer.`);
+  }
   run.answers ??= await waitForAnswers({ file: paths(run.dir).answers, questions: run.questions, until: run.askUntil, input, output, signal });
   saveRun(run);
   run.decisions = await settle(agent, { about: about(run), questions: run.questions, answers: run.answers, cwd });

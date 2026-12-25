@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { conduct, publishRun } from './conductor.js';
 import { examine } from './doctor.js';
 import { showQuestion } from './grill.js';
+import { createNotifier } from './notify.js';
 import { READY } from './verdict.js';
 import { createRun, loadRun, paths, runningPid, saveAnswers } from './store.js';
 import { describeWait } from './waiting.js';
@@ -125,7 +126,7 @@ async function work(dir, options = {}) {
   for (const goodbye of ['SIGTERM', 'SIGHUP']) process.on(goodbye, () => stop.abort()); // SIGHUP: the terminal was closed
   const say = (text) => console.log(`${new Date().toTimeString().slice(0, 5)}  ${text}`);
   try {
-    await conduct(dir, { say, signal: stop.signal, options });
+    await conduct(dir, { say, notify: createNotifier(), signal: stop.signal, options });
     console.log(`\n${fs.readFileSync(paths(dir).report, 'utf8')}`);
   } catch (e) {
     throw new Error(`${e.message}\n\nEverything so far is saved. Carry on with:\n  ideamill resume "${dir}"`);
