@@ -56,21 +56,28 @@ async function buildTicket(ctx, ticket) {
   const { run, agent, git, say } = ctx;
   if (await git.hasLanded(ticket.id)) return finish(ctx, ticket);
 
+  let leave = null; // set while it is this ticket's turn to land
   let cwd = await git.resumeWorktree(ticket.id);
   if (!cwd) {
     cwd = await git.addWorktree(ticket.id);
     Object.assign(ticket, { attempts: 0, collisions: 0, history: [] });
-  } else if (ticket.history.at(-1)?.kind === 'collision') {
-    await git.updateFromTrunk(cwd); // tidying up after the stop took the markers away, so bring them back
   }
 
-  while (ticket.attempts < MAX_ATTEMPTS && ticket.collisions < MAX_COLLISIONS) {
-    const problem = await tryOnce(ctx, ticket, cwd);
-    if (!problem) return finish(ctx, ticket);
-    ticket.history.push(problem);
-    ticket[problem.kind === 'collision' ? 'collisions' : 'attempts'] += 1;
-    saveRun(run);
-    say(`${ticket.id} sent back (${problem.kind}): ${problem.detail.split('\n')[0].slice(0, 160)}`);
+  try {
+    if (ticket.history.at(-1)?.kind === 'collision') {
+      leave = await takeTurn(ctx);
+      await git.updateFromTrunk(cwd); // tidying up after the stop took the markers away, so bring them back
+    }
+    while (ticket.attempts < MAX_ATTEMPTS && ticket.collisions < MAX_COLLISIONS) {
+      const problem = await tryOnce();
+      if (!problem) return finish(ctx, ticket);
+      ticket.history.push(problem);
+      ticket[problem.kind === 'collision' ? 'collisions' : 'attempts'] += 1;
+      saveRun(run);
+      say(`${ticket.id} sent back (${problem.kind}): ${problem.detail.split('\n')[0].slice(0, 160)}`);
+    }
+  } finally {
+    leave?.();
   }
   await setAside(ctx, ticket, `It failed ${ticket.history.length} times. The last problem:\n\n${ticket.history.at(-1).detail}`);
 
@@ -94,7 +101,12 @@ async function buildTicket(ctx, ticket) {
     if (checked) return checked;
     const reviewed = ticket.kind === 'docs' ? null : await review();
     if (reviewed) return reviewed;
-    return inTurn(ctx, () => land(report));
+
+    leave ??= await takeTurn(ctx);
+    const collided = await land(report);
+    // After a collision it keeps its turn, or others could land first every time and it would never get in.
+    if (collided?.kind !== 'collision') leave = leave();
+    return collided;
   }
 
   async function check() {
@@ -153,11 +165,13 @@ function finish({ run, say }, ticket) {
   say(`${ticket.id} done: ${ticket.title}`);
 }
 
-/** Runs jobs one after another, in the order they were asked for. */
-function inTurn(ctx, job) {
-  const mine = ctx.queue.then(job);
-  ctx.queue = mine.catch(() => {});
-  return mine;
+/** Waits until it is this ticket's turn to land. Returns what to call to let the next one go. */
+async function takeTurn(ctx) {
+  let leave;
+  const before = ctx.queue;
+  ctx.queue = new Promise((ok) => (leave = ok));
+  await before;
+  return leave;
 }
 
 function whoFor(ticket, last) {

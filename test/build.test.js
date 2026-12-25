@@ -87,6 +87,31 @@ test('serious review findings go back to the builder; small ones are kept as not
     assert.doesNotMatch(jobs('T3'), /app\.test\.js/);
   });
 
+  test('nobody keeps losing the race: five tickets editing the same line all get in', async (t) => {
+    const ids = ['T2', 'T3', 'T4', 'T5', 'T6'];
+    let ready = 0;
+    let go;
+    const everyone = new Promise((ok) => (go = ok));
+    const s = await setup(t, ids.map((id) => ticket(id, { kind: 'chore' })), {
+      builder: async ({ cwd, label }) => {
+        write(cwd, { 'NOTES.md': `${label}\n` });
+        if (++ready === ids.length) go();
+        await everyone;
+        return done;
+      },
+      debugger: ({ cwd }) => {
+        const file = path.join(cwd, 'NOTES.md');
+        fs.writeFileSync(file, `${[...new Set(fs.readFileSync(file, 'utf8').match(/T\d/g))].sort().join(' ')}\n`);
+        return done;
+      },
+    });
+    s.ctx.parallel = ids.length;
+    await s.build();
+    assert.deepEqual(Object.values(s.state()), ids.map(() => 'done'));
+    assert.equal(fs.readFileSync(path.join(s.dir, 'NOTES.md'), 'utf8'), 'T2 T3 T4 T5 T6\n');
+    assert.ok(s.run.tickets.every((x) => x.collisions <= 1));
+  });
+
   test('stopped in the middle of a collision, it still has the collision to sort out afterwards', async (t) => {
     let stopped = false;
     const seen = [];
