@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How ideamill works</title>
+<meta name="claude:search" content="An interactive map of ideamill, a team of 19 AI agents that turns one idea into a finished web app. Type an idea, press Start the team and watch a light run down every step, wake the robot agents beside it and loop back when a check fails. Tap an agent to see its job and limits. Deep green transit-map look with drawn robots. Also a flowchart, pipeline map or team org chart.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700;800&family=Inter:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--g:#00463c;--d:#00332c;--k:#00251f;--l:#e6f5c8;--c:#ff8a76;--y:#ffd84a;--w:#fff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--g);color:var(--l);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;color:var(--w);margin:0;line-height:1.08}
+.in{max-width:1180px;margin:auto;padding:0 max(16px,3vw)}
+header{padding:44px 0 30px}
+h1{font-size:clamp(34px,6.4vw,60px);font-weight:800;letter-spacing:-.02em;max-width:17ch}
+header p{max-width:62ch;margin:14px 0 22px}
+form{display:flex;flex-wrap:wrap;gap:10px;max-width:760px}
+input{flex:1 1 320px;font:inherit;font-size:18px;padding:0 18px;height:58px;border:0;border-radius:29px;background:var(--w);color:var(--d)}
+button{font:inherit;cursor:pointer}
+.go{height:58px;padding:0 28px;border:0;border-radius:29px;background:var(--y);color:var(--k);font-weight:700;font-size:18px}
+.go:hover{background:#ffe27a}
+:focus-visible{outline:3px solid var(--w);outline-offset:3px}
+.hint{font-size:14px;margin:10px 0 0!important;color:#bcd6b9}
+.map{position:relative;padding:8px 0 30px}
+#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:1}
+.row{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:22px;align-items:center;padding:11px 0 11px 108px}
+.step{position:relative;background:var(--d);border:2px solid #2f6a5e;border-radius:16px;padding:15px 18px;transition:background .3s,border-color .3s,color .3s}
+.step h3{font-size:20px}.step p{margin:5px 0 0;font-size:15px}
+.step .was{display:block;margin-top:9px;font-size:13px;color:#a9c9ad}
+.step .back{display:block;margin-top:8px;font-size:14px;color:var(--c);font-weight:600}
+.you .step{background:var(--w);border-color:var(--w);border-radius:34px;color:var(--d)}.you h3{color:var(--d)}.you .was{color:#3f6a60}
+.crew{display:flex;flex-wrap:wrap;gap:10px}
+.bot{display:flex;align-items:center;gap:11px;flex:1 1 210px;max-width:330px;text-align:left;border:0;border-radius:16px;padding:9px 13px 9px 9px;background:#0b5548;color:var(--l);min-height:80px;transition:background .3s,transform .3s}
+.bot:hover{background:#13665a}
+.bot svg{flex:none;width:62px;height:62px}
+.bot b{display:block;color:var(--w);font-size:16px;line-height:1.2}.bot span{font-size:13.5px;line-height:1.35;display:block}
+.new{display:inline-block!important;background:var(--y);color:var(--k);font-weight:700;border-radius:8px;padding:1px 7px;margin-left:6px;font-size:12px!important;vertical-align:2px}
+.prog{font-size:15px;color:#bcd6b9;border:2px dashed #3d776b;border-radius:16px;padding:12px 16px;max-width:470px}
+.box{position:relative;margin:14px 0;background:var(--k);border-radius:24px;padding:18px 18px 18px 0}
+.box>h2,.box>p{position:relative;z-index:2}.box>h2{font-size:26px;padding:4px 0 2px 108px}.box>p{margin:0 0 6px;padding-left:108px;max-width:75ch}
+.eye{transform-box:fill-box;transform-origin:center;transform:scaleY(.14);transition:transform .25s}
+.lit .eye,.bot:hover .eye,dialog .eye{transform:none}
+.lit .step{background:var(--l);border-color:var(--l);color:var(--d)}.lit .step h3{color:var(--d)}.lit .step .was{color:#3f6a60}.lit .step .back{color:#a5331f}
+.lit .bot{background:#17766a}
+.now .bot{transform:translateY(-3px)}.now .step{box-shadow:0 0 0 5px var(--y)}
+.bad .step{background:var(--c)!important;border-color:var(--c)!important}
+.say{position:relative;flex:1 1 100%;background:var(--w);color:var(--d);border-radius:14px;padding:9px 14px;font-size:15px;max-width:480px;overflow-wrap:anywhere}
+.say:before{content:"";position:absolute;left:30px;bottom:-9px;border:9px solid transparent;border-top-color:var(--w);border-bottom:0}
+#tok{opacity:0;transition:opacity .3s}
+.hud{position:sticky;bottom:12px;z-index:3;display:none;gap:14px;align-items:center;justify-content:space-between;background:var(--y);color:var(--k);border-radius:18px;padding:10px 12px 10px 20px;max-width:560px;margin:0 auto}
+.hud.on{display:flex}.hud b{font:800 26px/1 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}.hud small{display:block;font-size:13px}
+.hud button{border:0;border-radius:12px;background:var(--k);color:var(--w);font-weight:700;padding:0 18px;height:44px;flex:none}
+.app{background:var(--w);color:var(--d);border-radius:14px;overflow:hidden;max-width:470px;flex:1 1 100%}
+.app i{display:flex;gap:6px;padding:10px 12px;background:#cfe3c4}.app i:before,.app i:after{content:"";width:11px;height:11px;border-radius:50%;background:var(--c)}.app i:after{background:var(--y)}
+.app p{margin:0;padding:16px 18px;font-weight:700;font-size:18px;overflow-wrap:anywhere}
+.pay{background:var(--y);color:var(--k);padding:46px 0}
+.pay h2{color:var(--k);font-size:clamp(28px,4.4vw,42px);max-width:22ch;margin-bottom:22px}
+.bar{margin:0 0 16px}.bar b{font:800 30px/1.1 "Inter Tight",Inter,sans-serif;display:block}.bar div{height:34px;background:var(--k);border-radius:4px;margin:8px 0 0}
+.pay p{max-width:74ch;font-size:15px;margin:18px 0 0}.pay a,.why a{color:inherit}
+.why{padding:46px 0 60px}.why h2{font-size:30px;margin-bottom:16px}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin:0}dt{font-weight:700;color:var(--w);font-size:18px}dd{margin:4px 0 0}
+dialog{border:0;border-radius:22px;background:var(--l);color:var(--d);padding:26px;width:min(520px,calc(100vw - 32px))}
+dialog::backdrop{background:#00130fcc}dialog h3{color:var(--d);font-size:28px}dialog svg{width:110px;height:110px;display:block;margin-bottom:10px}
+dialog dl{display:block}dialog dt{color:var(--d);font-size:14px;margin-top:12px}dialog dd{margin:1px 0 0}
+dialog button{margin-top:20px;height:46px;padding:0 24px;border:0;border-radius:23px;background:var(--d);color:var(--w);font-weight:700}
+@media(max-width:760px){.row{grid-template-columns:minmax(0,1fr);gap:10px;padding:10px 0 14px 62px}.box{padding-right:12px;border-radius:18px}.box>h2,.box>p{padding-left:62px}.bot{max-width:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style></head><body>
+<header class="in"><h1>One idea in. A whole software team gets to work.</h1>
+<p>ideamill runs 19 specialist agents, each beside the step it owns. Follow the white line from idea to finished app. The coral lines are work sent back, and every one has a limit. Tap an agent to see what it does and what it may not do.</p>
+<form id="f"><input id="idea" maxlength="120" aria-label="Your idea" value="A page where housemates see whose turn it is for each chore"><button class="go">Start the team</button></form>
+<p class="hint">This plays the journey of your idea on the map. To build it for real, run <b>ideamill make "your idea"</b>.</p></header>
+<main class="in"><div class="map" id="map"><svg id="wires" aria-hidden="true"></svg></div>
+<div class="hud" id="hud" role="status"><div><b id="cost">$0.00</b><small id="where"></small></div><button id="skip" type="button">Skip to the end</button></div></main>
+<section class="pay"><div class="in"><h2>One developer costs over $100,000 a year. A run costs dollars.</h2>
+<div class="bar"><b>$135,980</b>Median yearly pay of one software developer in the US, May 2025<div style="width:100%"></div></div>
+<div class="bar"><b>About $9</b>One real run of this pipeline, at the same scale<div style="width:3px"></div></div>
+<p>These are not the same amount of work: a year of a person, against half an hour that built 4 of the 8 planned parts of a chores app. A normal team would also need a designer, a tester and a manager. Pay: <a href="https://www.bls.gov/ooh/computer-and-information-technology/software-developers.htm">US Bureau of Labor Statistics</a>. Run costs are Claude's own estimates from two test runs: the chores app, and the critic from a book club app. The $9 does not include the two new specialists, who joined afterwards, or the final customer and security look, which that run had no money left for.</p></div></section>
+<section class="why"><div class="in"><h2>How the team was chosen</h2><dl>
+<div><dt>Taken from real teams</dt><dd>The roles follow <a href="https://webflow.com/blog/software-development-team-structure">Webflow's guide to team structure</a> and <a href="https://www.appmaking.com/ai-team">AppMaking's AI team</a>: product, architecture, design, development, testing, delivery and support.</dd></div>
+<div><dt>Three agents added</dt><dd>A critic who challenges the plans before money is spent, and specialists for the interface and for stored data.</dd></div>
+<div><dt>One idea left out</dt><dd>Separate front-end and back-end builders. Each ticket here is a complete slice you can try, so splitting it would leave halves that do nothing alone.</dd></div>
+<div><dt>Your spending limit</dt><dd>A quarter is kept back for finishing. If money runs short, the least valuable features are left out.</dd></div>
+<div><dt>If Claude is unavailable</dt><dd>It waits, up to 24 hours in total, then carries on by itself.</dd></div>
+<div><dt>If it is stopped</dt><dd>It saves after every step, so <b>ideamill resume</b> carries on from there.</dd></div>
+</dl></div></section>
+<dialog id="dlg" aria-labelledby="dn"><div id="dbody"></div><button type="button" id="dx">Close</button></dialog>
+<script>{
+const $=i=>document.getElementById(i),E=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+// head shape, colour, antenna, tool
+const B={
+interviewer:['Interviewer','Asks you 4 to 7 questions that matter',0,'#ffd84a','Q','Product manager','Opus',.75,'Asks one round of questions, each with its own recommended answer.','Read files only','Matt Pocock: grilling'],
+decider:['Decider','Answers what you skip, and logs why',1,'#8fd3c1','Y','Product manager','Opus',.75,'Decides anything you leave open after 10 minutes, and writes down the reason.','Read files only',''],
+scout:['Scout','Studies the competition',2,'#ffb09f','O','Market researcher','Sonnet',1.5,'Finds what competitors do well and badly, and picks what version one needs.','Read the web only, not your files',''],
+strategist:['Strategist','Who it is for, why, what it does',3,'#ffd84a','F','Product owner','Opus',1,'Writes the business and functional plan and the main job, step by step.','Read files only',''],
+architect:['Architect','The parts, the data and the look',1,'#9ec9ff','T','Systems architect','Opus',1,'Decides the overall shape and the overall design that every ticket fits into.','Read files only','Matt Pocock: codebase design'],
+planner:['Planner','Splits the work into tickets',0,'#8fd3c1','L','Project manager','Opus',2,'Writes the technical plan and orders the tickets, main job first.','Read files only','Matt Pocock: to tickets'],
+critic:['Critic','Attacks the plans before you pay to build',2,'#ff8a76','X','Lead engineer','Opus',.75,'Reads every plan without having written any. Mistakes go back to their author, once.','Read files only','','n'],
+designer:['Designer','Designs each ticket just before it is built',3,'#d9b8ff','P','UI and UX designer','Opus',.75,'Works out what the person sees, where the code goes and how to prove it. If a try fails, it designs again.','Read files only','Matt Pocock: codebase design'],
+builder:['Builder','Tests first, then the code',1,'#ffd84a','H','Front-end, back-end and database developer','Sonnet',3,'Builds one whole slice at a time, from screen to storage.','Change its own folder. Never push, merge or deploy','Matt Pocock: test-first guides'],
+debugger:['Debugger','Finds the cause, fixes that',0,'#ff8a76','W','Staff engineer','Opus',3,'Takes over when a check fails, two pieces collide or a customer finds a bug.','Change its own folder. Never push, merge or deploy','Matt Pocock: diagnosing bugs'],
+reviewer:['Two reviewers','One checks the plan, one the code',2,'#9ec9ff','G','Senior developer','Sonnet',.75,'Two separate sessions that see the work cold. A serious finding sends it back.','Read the change only','ECC: silent failure hunter, TypeScript reviewer. Matt Pocock: code review'],
+iface:['Interface specialist','Keyboard, phone, screen reader',3,'#d9b8ff','E','Accessibility and UX specialist','Sonnet',.75,'Joins when a ticket changes what people see, and checks that everyone can use it.','Read the change only','ECC: accessibility architect, React reviewer','n'],
+dataR:['Data specialist','Nothing lost, nothing leaked',1,'#8fd3c1','D','Database engineer','Sonnet',.75,'Joins when a ticket changes what is stored, saved or sent.','Read the change only','ECC: database reviewer','n'],
+security:['Security reviewer','Looks for ways it could hurt people',0,'#ffb09f','S','Security engineer','Sonnet',1,'Reads sensitive tickets, and the whole product at the end.','Read files and check packages','ECC: security reviewer'],
+prover:['Prover','Does the main job in a real browser',2,'#ffd84a','C','QA engineer','Sonnet',1,'Performs the main job step by step. The program counts its visits, so it cannot pretend. A second version works at the command line.','Use the browser, never see the code',''],
+tester:['Customer','Uses everything, and is hard to please',3,'#ffb09f','U','QA tester','Sonnet',2,'Uses the product like a customer and reports what is broken or ugly. A second version tests projects with no page.','Use the browser, never see the code','ECC: GAN evaluator'],
+writer:['Writer','Writes the README',1,'#d9b8ff','N','Technical writer','Sonnet',1,'Explains the finished product, including what it does not do yet.','Change documents only','']};
+const T={Q:'<text x="50" y="61" font-size="20" font-weight="800" text-anchor="middle" fill="#00251f">?</text>',Y:'<path d="M44 55l5 5 9-11" class="t"/>',O:'<circle cx="48" cy="53" r="6" class="t"/><path d="M52 58l6 6" class="t"/>',F:'<path d="M44 64V46h13l-3 5 3 5H44" class="t"/>',T:'<path d="M43 62l8-17 8 17M46 56h10" class="t"/>',L:'<path d="M44 48h14M44 54h14M44 60h9" class="t"/>',X:'<path d="M45 48l12 12M57 48L45 60" class="t"/>',P:'<path d="M44 62l2-6 9-10 4 4-9 10z" class="t"/>',H:'<path d="M45 49h12M51 49v15" class="t" stroke-width="5"/>',W:'<ellipse cx="51" cy="56" rx="5" ry="6" class="t"/><path d="M43 52l4 2M43 60l4-1M59 52l-4 2M59 60l-4-1" class="t"/>',G:'<path d="M43 47h16v13H43zM47 53l3 3 5-6" class="t"/>',E:'<path d="M42 54q9-10 18 0q-9 10-18 0" class="t"/><circle cx="51" cy="54" r="2.5" fill="#00251f"/>',D:'<ellipse cx="51" cy="48" rx="7" ry="3" class="t"/><path d="M44 48v12q7 5 14 0V48" class="t"/>',S:'<path d="M51 45l8 3v6q-1 7-8 10q-7-3-8-10v-6z" class="t"/>',C:'<path d="M46 46v16l4-4 3 6 3-1-3-6h6z" class="t"/>',U:'<path d="M51 62q-9-6-8-11q3-5 8 0q5-5 8 0q1 5-8 11" class="t"/>',N:'<path d="M45 46h12v17H45zM48 51h6M48 56h6" class="t"/>'};
+const HEAD=['<rect x="13" y="17" width="38" height="30" rx="15"','<rect x="13" y="17" width="38" height="30" rx="6"','<path d="M22 17h20l10 15-10 15H22L12 32z"','<path d="M13 47V34a19 18 0 0 1 38 0v13z"'];
+const bot=k=>{const b=B[k];return `<svg viewBox="0 0 68 72" aria-hidden="true"><style>.t{fill:none;stroke:#00251f;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}</style><path d="M32 17V9" stroke="${b[3]}" stroke-width="3"/><circle cx="32" cy="7" r="4.5" fill="${b[3]}"/><path d="M17 70q0-19 15-19t15 19z" fill="${b[3]}" opacity=".62"/>${HEAD[b[2]]} fill="${b[3]}"/><rect x="18" y="25" width="28" height="13" rx="6.5" fill="#00251f"/><g class="eye"><circle cx="26" cy="31.5" r="3.6" fill="#fff"/><circle cx="38" cy="31.5" r="3.6" fill="#fff"/></g><circle cx="51" cy="55" r="15" fill="#fff"/>${T[b[4]]}</svg>`};
+// id, title, text, usual team, crew, cost, line said, back text
+const S=[
+['idea','Your idea','One sentence is enough.','','',0,''],
+['grill','Grill','You answer what you like. After 10 minutes it decides the rest.','Product manager','interviewer decider',.17,i=>`Who is “${i}” for, and what must it never get wrong?`],
+['research','Research','Competitors: what they do well, and where they fail.','Market researcher','scout',.25,()=>'I looked at who already does this. Here is what they miss.'],
+['business','Business and functional plan','Who it is for, why they would pick it, what it does.','Product owner','strategist',.13,()=>'Here is the one job it must do, in steps anyone can follow.'],
+['arch','Architecture and overall design','The parts, how data moves, the screens and the look.','Systems architect, UI designer','architect',.21,()=>'Few parts, plain choices, and a look of its own.'],
+['plan','Technical plan','Libraries, data, risks and the tickets.','Project manager','planner',.3,()=>'Main job first. Nice extras last, in case money runs out.'],
+['critic','Challenge the plans','A fresh pair of eyes, before any money goes into building.','Lead engineer','critic',.22,()=>'Ticket 5 can never pass before ticket 3. Swap them.','Mistakes go back to their author, once'],
+['design','Design','One design for one ticket, made just in time.','UI and UX designer','designer',0,n=>'Every state, every word on the screen, and how to prove it works.'],
+['develop','Develop','A failing test first, then the code that passes it.','Developers, staff engineer','builder debugger',0,()=>'The test fails. Now I make it pass.'],
+['checks','Checks','Types, lint, tests and build, in a clean copy.','DevOps','',0,'','Fails? Back to design','The program runs these, not an agent. Nobody can talk it out of a failed test.'],
+['review','Review','Nobody approves their own work.','Senior developer, specialists','reviewer iface dataR security',0,()=>'I did not write this, so I can be honest about it.','Serious problem? Back to design'],
+['merge','Added to the project','It goes in, and the next ticket starts.','DevOps','',7.44,'','','The program merges it. After 3 failed tries a ticket is set aside and reported.'],
+['prove','Prove the main job','Done for real, in a real browser.','QA engineer','prover',.1,()=>'I opened it, did every step, and wrote down what I saw.','Broken? Back to design, 2 rounds at most'],
+['try','Try everything','The whole product, used like a customer would.','QA tester, security engineer','tester security',0,()=>'What happens if I press it twice?','Problems? Back to design, 4 rounds at most'],
+['readme','README, then prove it again','Nothing goes in after the last proof.','Technical writer, QA engineer','writer prover',.47,()=>'Here is what it does, and what it does not do yet.','Broken by later work? Repaired, or you get the last version that worked'],
+['ship','Ship','A private preview link, and a report in plain words.','DevOps','',0,'','','The program decides: Ready, Works with parts missing, or Not working yet. Agents have no say in it.'],
+['you','You publish','Nothing goes public without you.','','',0,''],
+['later','Ask for a change','Run ideamill improve in its folder, and the same team starts again.','Support engineer','',0,'']];
+const map=$('map'),R={};let box;
+for(const s of S){const [id,t,x,was,crew,,,back,prog]=s;
+ if(id==='design'){box=E('div','box');box.append(E('h2','','Design and develop'),E('p','','One loop per ticket, up to 3 tickets at once. If a check or a review fails, the old design is thrown away and the ticket is designed again.'));map.append(box)}
+ const r=E('div','row'+(['idea','you','later'].includes(id)?' you':''));r.id='r-'+id;const st=E('div','step');st.append(E('h3','',t),E('p','',x));
+ if(back)st.append(E('span','back',back));if(was)st.append(E('span','was','In a normal team: '+was.toLowerCase().replace(/ui|ux|qa|devops/g,m=>m==='devops'?'DevOps':m.toUpperCase())));
+ const c=E('div','crew');for(const k of crew.split(' ').filter(Boolean)){const b=B[k],n=E('button','bot');n.type='button';n.innerHTML=bot(k);const d=E('div'),h=E('b','',b[0]);if(b[11])h.append(E('span','new','New'));d.append(h,E('span','',b[1]));n.append(d);n.onclick=()=>open(k);c.append(n)}
+ if(prog)c.append(E('div','prog',prog));r.append(st,c);R[id]={r,st,c,s};
+ (['design','develop','checks','review','merge'].includes(id)?box:map).append(r)}
+function open(k){const b=B[k],d=$('dbody');d.innerHTML=bot(k);const h=E('h3','',b[0]);h.id='dn';d.append(h,E('p','',b[8]));const l=E('dl');for(const [a,v] of [['Same job in a normal team',b[5]],['May',b[9]],['Runs on',`Claude ${b[6]}, at most $${b[7].toFixed(2)} per session`],['Learns from',b[10]]])if(v)l.append(E('dt','',a),E('dd','',v));d.append(l);$('dlg').showModal()}
+$('dx').onclick=()=>$('dlg').close();$('dlg').onclick=e=>{if(e.target===$('dlg'))$('dlg').close()};
+// wires
+const W=$('wires'),mid=id=>{const m=map.getBoundingClientRect(),s=R[id].st.getBoundingClientRect();return{y:s.top-m.top+s.height/2,x:s.left-m.left}};
+let X=0;
+function draw(){const small=innerWidth<=760,g=small?62:108;X=g-(small?17:26);const L=small?[33,24,15,6]:[60,44,28,12];const p=S.map(s=>mid(s[0]));const top=p[0].y,end=p[p.length-1].y,d=mid('design');
+ let o=`<defs><marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff8a76"/></marker></defs><path d="M${X} ${top}V${end}" stroke="#fff" stroke-width="5"/>`;
+ S.forEach((s,i)=>{o+=`<path d="M${X} ${p[i].y}H${p[i].x}" stroke="#fff" stroke-width="3"/><circle cx="${X}" cy="${p[i].y}" r="${small?8:10}" fill="#00463c" stroke="#fff" stroke-width="4"/>`});
+ [['checks',0,14],['review',1,7],['prove',2,-7],['try',3,-14]].forEach(([id,l,off])=>{const a=mid(id);o+=`<path id="w-${id}" d="M${X-12} ${a.y}H${L[l]}V${d.y+off}H${X-14}" stroke="#ff8a76" stroke-width="3" fill="none" stroke-linejoin="round" marker-end="url(#m)"/>`});
+ o+=`<g id="tok"><circle r="20" fill="#ffd84a" opacity=".35"/><circle r="11" fill="#ffd84a"/></g>`;W.innerHTML=o;place(cur)}
+let cur=null,run=0;const place=id=>{const t=$('tok');if(id){t.style.opacity=1;t.setAttribute('transform',`translate(${X} ${mid(id).y})`)}};
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches,wait=ms=>new Promise(r=>setTimeout(r,ms));
+let fast=false;
+async function glide(path,ms,me){if(calm||fast)return;const n=path.getTotalLength(),t0=performance.now();await new Promise(done=>{const f=t=>{if(me!==run)return done();const q=Math.min(1,(t-t0)/ms),e=q<.5?2*q*q:1-2*(1-q)**2,at=path.getPointAtLength(n*e);$('tok').setAttribute('transform',`translate(${at.x} ${at.y})`);q<1&&!fast?requestAnimationFrame(f):done()};requestAnimationFrame(f)})}
+const line=(a,b)=>{const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',`M${X} ${mid(a).y}V${mid(b).y}`);return p};
+function look(id){if(!fast)R[id].r.scrollIntoView({block:'center',behavior:calm?'auto':'smooth'})}
+const clean=()=>{document.querySelectorAll('.say,.app').forEach(e=>e.remove());document.querySelectorAll('.row').forEach(r=>r.classList.remove('lit','now','bad'))};
+async function start(){const me=++run,idea=$('idea').value.trim()||'Your idea';fast=false;clean();draw();let total=0;$('hud').classList.add('on');$('skip').textContent='Skip to the end';
+ const visit=async(id,o={})=>{if(me!==run)return;if(cur&&!o.first){if(o.path)look(id);else look(id);await glide(o.path||line(cur,id),o.path?1100:480,me)}if(me!==run)return;
+  document.querySelectorAll('.now').forEach(e=>e.classList.remove('now'));cur=id;place(id);const {r,c,s}=R[id];r.classList.remove('bad');r.classList.add('lit','now');if(o.bad)r.classList.add('bad');
+  document.querySelectorAll('.say').forEach(e=>e.remove());const said=o.say||(s[6]&&s[6](idea.length>60?idea.slice(0,59)+'…':idea));if(said&&!fast)c.prepend(E('div','say',said));
+  if(!o.free)total+=s[5];$('cost').textContent='$'+total.toFixed(2);$('where').textContent=s[1];if(!fast)await wait(o.ms||(said?1500:700))};
+ cur='idea';look('idea');await visit('idea',{first:1});
+ for(const id of ['grill','research','business','arch','plan','critic','design','develop'])await visit(id);
+ await visit('checks',{bad:1,free:1,ms:1100});
+ await visit('design',{path:$('w-checks'),say:'That design is gone. Here is a better one.'});
+ for(const id of ['develop','checks','review','merge','prove','try','readme','ship'])await visit(id,id==='checks'?{}:{});
+ if(me!==run)return;const a=E('div','app');a.append(E('i'),E('p','',idea));R.ship.c.append(a);await visit('you',{ms:300});
+ document.querySelectorAll('.say').forEach(e=>e.remove());$('where').textContent='What the measured steps cost in real test runs';$('skip').textContent='Play again';if(!calm)R.ship.r.scrollIntoView({block:'center',behavior:fast?'auto':'smooth'})}
+$('f').onsubmit=e=>{e.preventDefault();$('idea').blur();start()};$('skip').onclick=()=>{if($('skip').textContent==='Play again')start();else fast=true};
+draw();const ro=new ResizeObserver(draw);ro.observe(map);document.fonts?.ready.then(draw);
+}</script></body></html>

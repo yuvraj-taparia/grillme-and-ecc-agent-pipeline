@@ -10,6 +10,8 @@ ideamill make "a page that splits a restaurant bill between friends"
 
 ## What happens
 
+For a picture of the whole team at work, download `docs/ideamill-map.html` and open it in a browser.
+
 | Step | Who | What you get |
 |---|---|---|
 | Grill | Interviewer, decider | One round of questions. Skip any, or all, and it decides |
