@@ -52,6 +52,7 @@ describe('improve', { concurrency: 4 }, () => {
     assert.equal(s.git('merge-base', 'develop', run.branch), head);
     assert.equal(s.git('show', `${run.branch}:docs/spec.md`), 'my own spec');
     assert.match(s.git('show', `${run.branch}:docs/ideamill/spec.md`), /greets/);
+    assert.match(s.git('show', `${run.branch}:docs/ideamill/spec.md`), /## Main job\n\n- M1: Open the page/);
     assert.match(s.report(), new RegExp(`git merge ${run.branch}`));
     assert.equal(run.release, undefined);
     assert.equal(s.git('tag'), '');

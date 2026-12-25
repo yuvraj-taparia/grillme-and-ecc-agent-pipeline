@@ -10,7 +10,7 @@ import { buildMain, checkProduct } from './check.js';
 import { createGit } from './git.js';
 import { askQuestions, settle, waitForAnswers } from './grill.js';
 import { createHost } from './host.js';
-import { checkPlan, newTicket, toTickets } from './plan.js';
+import { adoptMainJob, checkPlan, mainJobDoc, newTicket, numberSteps, toTickets } from './plan.js';
 import { deployPreview, publish } from './preview.js';
 import { readScripts, runChecks } from './gates.js';
 import { decisionsDoc, isReady, releaseNotes, researchDoc, writeReport } from './report.js';
@@ -35,6 +35,7 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
     await clearLeftovers(run);
     const { retry, ...changes } = options;
     delete run.paused;
+    if (!run.mainJob && run.tickets.length) adoptMainJob(run);
     Object.assign(run.options, changes);
     if (retry) tryAgain(run);
     const env = tools.env ?? process.env;
@@ -166,12 +167,12 @@ async function plan(ctx) {
       problems = checkPlan(made, { existing });
     }
     if (problems.length) throw new Error(`The planner could not make a usable plan: ${problems.join(' ')}`);
-    Object.assign(run, { name: made.name, pitch: made.pitch, needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), spec: made.spec });
+    Object.assign(run, { name: made.name, pitch: made.pitch, needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), mainJob: numberSteps(made.main_job), spec: made.spec });
     saveRun(run);
   }
   say(`${run.name}: ${run.tickets.length} tickets.`);
 
-  const docs = { 'spec.md': run.spec, 'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
+  const docs = { 'spec.md': `${run.spec.trim()}\n\n${mainJobDoc(run.mainJob)}`,'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
   const folder = existing ? path.join(cwd, 'docs', 'ideamill') : path.join(run.dir, 'docs'); // never over the owner's own docs
   fs.mkdirSync(folder, { recursive: true });
   for (const [name, text] of Object.entries(docs)) fs.writeFileSync(path.join(folder, name), `${text.trim()}\n`);

@@ -38,6 +38,7 @@ export const schemas = {
     name: text,
     pitch: text,
     spec: text,
+    main_job: list(object({ do: text, see: text })),
     tickets: list(
       object({
         id: text,
@@ -48,6 +49,7 @@ export const schemas = {
         criteria: list(text),
         blocked_by: list(text),
         sensitive: { type: 'boolean' },
+        main: { type: 'boolean' },
       }),
     ),
     needs_a_human: list(text),

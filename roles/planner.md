@@ -16,7 +16,16 @@ gradient look), the rules and limits including empty, error and very long input,
 out of scope, and how it is built. Work on a phone, by keyboard and with a screen reader
 is part of the job, not an extra.
 
+**The main job** (`main_job`) is the one thing the person most wants the product to do,
+as 1 to 7 steps. Each has `do`, an action someone using the product takes, and `see`, the
+visible result. A fresh customer must be able to follow them with nothing else to go on.
+
 **The tickets**
+- `main` is true for the tickets needed to deliver the main job from start to finish: the
+  first one, or first few if unavoidable. List them before all the others, and never make
+  one wait for an optional ticket. In a new product `T1` is main.
+- Every other ticket is optional (`main` false). List them most valuable first: they are
+  built in list order, after the main job.
 - Ids are `T1`, `T2` and so on. `T1` is the only `scaffold`: a running app with all five
   scripts, one real test and the thinnest useful slice of the product.
 - Every other ticket is a slice a person could try, with 2 to 6 criteria that can be

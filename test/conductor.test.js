@@ -137,6 +137,34 @@ test('a bad plan is sent back once with what is wrong', async (t) => {
   assert.match(plans[1].prompt, /T9, which does not exist/);
 });
 
+test('the main job is saved as numbered steps and listed in the spec document', async (t) => {
+  const s = await setup(t, {}, { host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.deepEqual(loadRun(s.dir).mainJob, [
+    { id: 'M1', do: 'Open the page', see: 'A greeting' },
+    { id: 'M2', do: 'Type a name', see: 'It greets you by name' },
+  ]);
+  assert.deepEqual(run.tickets.filter((x) => x.kind !== 'docs').map((x) => x.main), [true, false, false]);
+  assert.match(fs.readFileSync(path.join(s.dir, 'docs/spec.md'), 'utf8'), /## Main job\n\n- M1: Open the page \(you see: A greeting\)\n- M2: Type a name \(you see: It greets you by name\)\n/);
+});
+
+test('a run saved before there was a main job resumes to the end, with no planner', async (t) => {
+  const s = await setup(t, { slow: 400 }, { host: 'local', preview: 'local' });
+  const stop = new AbortController();
+  await assert.rejects(s.go({ signal: stop.signal, say: (m) => m.startsWith('T2 started') && setTimeout(() => stop.abort(), 100) }), /Stopped/);
+  const old = loadRun(s.dir);
+  delete old.mainJob;
+  for (const x of old.tickets) delete x.main;
+  saveRun(old);
+  const before = s.calls().length;
+  s.scene({});
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.ok(!s.calls().slice(before).some((c) => c.role === 'planner'));
+  assert.deepEqual(run.mainJob, [{ id: 'M1', do: 'Open the product and try this', see: 'T1 works' }]);
+  assert.deepEqual(run.tickets.filter((x) => x.kind !== 'docs').map((x) => x.main), [true, false, false]);
+});
+
 test('if even the first version cannot be built it says so instead of shipping nothing', async (t) => {
   const s = await setup(t, { brokenScaffold: true });
   await assert.rejects(s.go(), /first version/);

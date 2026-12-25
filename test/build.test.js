@@ -51,6 +51,21 @@ test('independent tickets are built at the same time and all land', async (t) =>
   for (const id of ['T2', 'T3', 'T4']) assert.ok(fs.existsSync(path.join(s.dir, `src/${id}.js`)));
 });
 
+test('no optional ticket starts while a main one is unfinished, and then they start in list order', async (t) => {
+  const unfinished = {};
+  let s;
+  s = await setup(t, [ticket('T2', { main: true }), ticket('T3', { main: true }), ticket('T4'), ticket('T5'), ticket('T6')], {
+    builder: async (c) => {
+      unfinished[c.label] = s.run.tickets.filter((x) => x.main && x.status !== 'done').length;
+      await new Promise((ok) => setTimeout(ok, c.label === 'T3' ? 400 : 20));
+      return good(c);
+    },
+  });
+  await s.build();
+  assert.deepEqual(s.said.filter((m) => / started:/.test(m)).map((m) => m.split(' ')[0]), ['T2', 'T3', 'T4', 'T5', 'T6']);
+  assert.deepEqual([unfinished.T4, unfinished.T5, unfinished.T6], [0, 0, 0]);
+});
+
 test('failed checks go to the debugger with the evidence', async (t) => {
   const s = await setup(t, [ticket('T2')], { builder: ({ cwd }) => (write(cwd, piece('T2', 'wrong')), done) });
   await s.build();

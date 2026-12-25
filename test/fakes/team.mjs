@@ -10,7 +10,8 @@ const counted = (name) => {
   fs.writeFileSync(file, String(n + 1));
   return n;
 };
-const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: false });
+const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: false, main: id === 'T1' });
+const main_job = [{ do: 'Open the page', see: 'A greeting' }, { do: 'Type a name', see: 'It greets you by name' }];
 const piece = (id) => scene.second ? {
   [`src/${id}.js`]: `export const value = '${id}';\nexport const more = 'second';\n`,
   [`src/${id}.more.test.js`]: `import test from 'node:test'; import assert from 'node:assert/strict'; import * as all from './${id}.js';\ntest('${id} again', () => assert.equal(all.more, 'second'));\n`,
@@ -35,9 +36,9 @@ async function play({ role, prompt, cwd }) {
     case 'scout':
       return { summary: 'Crowded', competitors: [{ name: 'Hi', url: 'https://example.com', does_well: 'a', weak_spot: 'b' }], now: [{ feature: 'greet', why: 'core' }], later: [], could_not_confirm: [] };
     case 'planner': {
-      if (scene.improve) return { name: 'Greeter', pitch: 'Says hello better.', spec: '# Greeter\n\nIt greets.', needs_a_human: [], tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
+      if (scene.improve) return { name: 'Greeter', pitch: 'Says hello better.', spec: '# Greeter\n\nIt greets.', needs_a_human: [], main_job, tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
       const bad = counted('plans') < (scene.badPlans ?? 0);
-      return { name: 'Greeter', pitch: 'Says hello.', spec: '# Greeter\n\nIt greets.', needs_a_human: ['Buy a domain'], tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
+      return { name: 'Greeter', pitch: 'Says hello.', spec: '# Greeter\n\nIt greets.', needs_a_human: ['Buy a domain'], main_job, tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
     }
     case 'builder':
     case 'debugger':
