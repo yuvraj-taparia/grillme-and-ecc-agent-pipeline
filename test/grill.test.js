@@ -63,3 +63,11 @@ test('a question the decider forgets falls back to the recommendation, and says 
   assert.equal(first.answer, 'Me');
   assert.match(first.why, /recommendation/);
 });
+
+test('stopping the program is not the same as leaving it to the machine', async (t) => {
+  const file = path.join(tmp(t), 'answers.json');
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 50);
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  await assert.rejects(waitForAnswers({ file, questions, until: Date.now() + 5000, input, output: new PassThrough(), signal: stop.signal }), /Stopped/);
+});

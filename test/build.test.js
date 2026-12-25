@@ -1,0 +1,228 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildAll } from '../src/build.js';
+import { createGit } from '../src/git.js';
+import { createHost } from '../src/host.js';
+import { newTicket } from '../src/plan.js';
+import { createRun } from '../src/store.js';
+import { AgentFailed, AgentUnavailable } from '../src/errors.js';
+import { PRODUCT, clean, crew, fake, tmp, write } from './helpers.js';
+
+const ticket = (id, more = {}) => newTicket({ id, title: `Add ${id}`, kind: 'feature', what: `do ${id}`, testThrough: 'function', criteria: [`${id} works`], ...more });
+
+/** A working change that belongs to one ticket and nobody else. */
+const piece = (id, value = id) => ({
+  [`src/${id}.js`]: `export const value = '${value}';\n`,
+  [`src/${id}.test.js`]: `import test from 'node:test'; import assert from 'node:assert/strict'; import { value } from './${id}.js';\ntest('${id}', () => assert.equal(value, '${id}'));\n`,
+});
+const done = { summary: 'did it', concerns: [] };
+const good = ({ cwd, label }) => (write(cwd, piece(label)), done);
+
+async function setup(t, tickets, team, { host: kind = 'local', gh } = {}) {
+  const home = tmp(t);
+  const dir = path.join(home, 'app');
+  const run = createRun(dir, 'idea', { hostName: 'app' });
+  write(dir, PRODUCT);
+  const git = createGit(dir, { worktrees: path.join(home, 'trees') });
+  await git.init();
+  await git.commitAll(dir, 'start');
+  Object.assign(run, { spec: 'the spec', tickets });
+  const agent = crew({ reviewer: clean, security: clean, builder: good, debugger: good, ...team });
+  const said = [];
+  const ctx = { run, agent, git, say: (m) => said.push(m), parallel: 3 };
+  ctx.host = createHost(kind, { ...ctx, ...gh, retryMs: 1 });
+  await ctx.host.prepare();
+  const roles = (id) => agent.calls.filter((c) => c.label === id).map((c) => c.role).filter((r) => r !== 'reviewer');
+  return { home, dir, run, git, agent, ctx, said, roles, build: () => buildAll(ctx), state: () => Object.fromEntries(run.tickets.map((x) => [x.id, x.status])) };
+}
+
+test('independent tickets are built at the same time and all land', async (t) => {
+  let now = 0, most = 0;
+  const s = await setup(t, [ticket('T2'), ticket('T3'), ticket('T4', { blockedBy: ['T2'] })], {
+    builder: async (c) => { most = Math.max(most, ++now); await new Promise((ok) => setTimeout(ok, 50)); now -= 1; return good(c); },
+  });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'done', T4: 'done' });
+  assert.equal(most, 2);
+  for (const id of ['T2', 'T3', 'T4']) assert.ok(fs.existsSync(path.join(s.dir, `src/${id}.js`)));
+});
+
+test('failed checks go to the debugger with the evidence', async (t) => {
+  const s = await setup(t, [ticket('T2')], { builder: ({ cwd }) => (write(cwd, piece('T2', 'wrong')), done) });
+  await s.build();
+  assert.deepEqual(s.roles('T2'), ['builder', 'debugger']);
+  assert.match(s.agent.calls.find((c) => c.role === 'debugger').task, /'wrong'|wrong/);
+  assert.equal(s.run.tickets[0].status, 'done');
+});
+
+test('serious review findings go back to the builder; small ones are kept as notes', async (t) => {
+  let first = true;
+  const finding = (severity, problem) => ({ severity, where: 'src/T2.js:1', problem, fix: 'fix it' });
+  const s = await setup(t, [ticket('T2')], {
+    reviewer: ({ task }) => {
+      if (!task.includes('**Spec**')) return { summary: '', findings: [finding('low', 'naming')] };
+      if (!first) return clean();
+      first = false;
+      return { summary: '', findings: [finding('high', 'does not do the thing')] };
+    },
+    builder: ({ cwd, task }) => (write(cwd, { ...piece('T2'), 'src/extra.js': task.includes('does not do the thing') ? '// 2\n' : '// 1\n' }), done),
+  });
+  await s.build();
+  assert.deepEqual(s.roles('T2'), ['builder', 'builder']);
+  assert.equal(s.run.tickets[0].status, 'done');
+  assert.match(s.run.tickets[0].notes.join(), /naming/);
+});
+
+test('sensitive tickets also get a security review', async (t) => {
+  const s = await setup(t, [ticket('T2', { sensitive: true }), ticket('T3')]);
+  await s.build();
+  assert.deepEqual(s.agent.calls.filter((c) => c.role === 'security').map((c) => c.label), ['T2']);
+});
+
+test('three failures set a ticket aside with what needs it, and the rest carries on', async (t) => {
+  const bad = ({ cwd, label }) => (write(cwd, piece(label, `wrong${Math.random()}`)), done);
+  const s = await setup(t, [ticket('T2'), ticket('T3', { blockedBy: ['T2'] }), ticket('T4')], {
+    builder: (c) => (c.label === 'T2' ? bad(c) : good(c)),
+    debugger: bad,
+  });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'aside', T3: 'aside', T4: 'done' });
+  assert.deepEqual(s.roles('T2'), ['builder', 'debugger', 'debugger']);
+  assert.match(s.run.tickets[0].reason, /test/);
+  assert.equal(fs.existsSync(path.join(s.dir, 'src/T2.js')), false);
+});
+
+test('an agent that gives up or changes nothing uses up an attempt, not the run', async (t) => {
+  let n = 0;
+  const s = await setup(t, [ticket('T2')], {
+    builder: () => { n += 1; throw new AgentFailed('gave up'); },
+    debugger: (c) => (++n === 2 ? done : good(c)),
+  });
+  await s.build();
+  assert.equal(n, 3);
+  assert.equal(s.run.tickets[0].status, 'done');
+});
+
+test('an outage pauses the run without blaming the ticket, and it can carry on later', async (t) => {
+  let down = true;
+  const s = await setup(t, [ticket('T2'), ticket('T3')], {
+    builder: (c) => { if (down && c.label === 'T3') throw new AgentUnavailable('Claude is not available'); return good(c); },
+  });
+  await assert.rejects(s.build(), AgentUnavailable);
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'todo' });
+  assert.equal(s.run.tickets[1].attempts, 0);
+  down = false;
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'done' });
+  assert.deepEqual(s.roles('T2'), ['builder']);
+});
+
+test('a ticket that landed just before a crash is not built twice', async (t) => {
+  const s = await setup(t, [ticket('T2')]);
+  await s.build();
+  s.run.tickets[0].status = 'building';
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done' });
+  assert.deepEqual(s.roles('T2'), ['builder']);
+});
+
+test('two tickets that edit the same lines: the collision is sorted out and checked again', async (t) => {
+  const words = (list) => `export const words = ${JSON.stringify(list)};\n`;
+  const test1 = (w) => ({ [`src/${w}.test.js`]: `import test from 'node:test'; import assert from 'node:assert/strict'; import { words } from './words.js';\ntest('${w}', () => assert.ok(words.includes('${w}')));\n` });
+  const s = await setup(t, [ticket('T2'), ticket('T3')], {
+    builder: ({ cwd, label }) => (write(cwd, { 'src/words.js': words([label]), ...test1(label) }), done),
+    debugger: ({ cwd, task }) => {
+      assert.match(task, /src\/words\.js/);
+      assert.match(fs.readFileSync(path.join(cwd, 'src/words.js'), 'utf8'), /<<<<<<</);
+      write(cwd, { 'src/words.js': words(['T2', 'T3']) });
+      return done;
+    },
+  });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'done' });
+  assert.equal(fs.readFileSync(path.join(s.dir, 'src/words.js'), 'utf8'), words(['T2', 'T3']));
+  assert.deepEqual(s.run.tickets.map((x) => x.attempts), [0, 0]);
+});
+
+test('work that only breaks once combined with other work is caught before it lands', async (t) => {
+  let release;
+  const other = new Promise((ok) => (release = ok));
+  const s = await setup(t, [ticket('T2'), ticket('T3')], {
+    builder: async (c) => {
+      if (c.label === 'T2') return write(c.cwd, { ...piece('T2'), 'src/app.js': `export const greet = (name) => 'Hello, ' + name;\n`, 'src/app.test.js': PRODUCT['src/app.test.js'].replace('Hello Ann', 'Hello, Ann') }), done;
+      write(c.cwd, { ...piece('T3'), 'src/both.test.js': `import test from 'node:test'; import assert from 'node:assert/strict'; import { greet } from './app.js'; import { value } from './T3.js';\ntest('both', () => assert.equal(greet(value), 'Hello T3'));\n` });
+      return done;
+    },
+    reviewer: async (c) => { if (c.label === 'T3') await other; return clean(); },
+    debugger: ({ cwd, task }) => {
+      assert.match(task, /Hello, T3|Hello T3/);
+      const f = path.join(cwd, 'src/both.test.js');
+      fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('Hello T3', 'Hello, T3'));
+      return done;
+    },
+  });
+  const save = s.ctx.host.land;
+  s.ctx.host.land = async (...a) => { await save(...a); if (a[0].id === 'T2') release(); };
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'done' });
+  assert.deepEqual(s.roles('T3'), ['builder', 'debugger']);
+});
+
+function github(t) {
+  const home = tmp(t);
+  const file = path.join(home, 'state.json');
+  return {
+    gh: { ghBin: fake('gh.js'), env: { ...process.env, FAKE_GITHUB: home } },
+    state: () => JSON.parse(fs.readFileSync(file, 'utf8')),
+    set: (more) => fs.writeFileSync(file, JSON.stringify({ log: [], issues: [], prs: [], releases: [], labels: [], ...(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}), ...more })),
+  };
+}
+
+test('on GitHub: private repository, an issue, a pull request that closes it, then a merge', async (t) => {
+  const hub = github(t);
+  hub.set({ taken: ['app'], flaky: 2 });
+  const s = await setup(t, [ticket('T2'), ticket('T3', { blockedBy: ['T2'] })], {}, { host: 'github', gh: hub.gh });
+  await s.ctx.host.openIssues(s.run.tickets);
+  await s.build();
+  const g = hub.state();
+  assert.equal(g.name, 'app-2');
+  assert.deepEqual(s.run.repo, { name: 'me/app-2', url: 'https://github.com/me/app-2' });
+  assert.deepEqual(g.issues.map((i) => i.title), ['Add T2', 'Add T3']);
+  assert.match(g.issues[1].body, /Blocked by[\s\S]*#1/);
+  assert.deepEqual(g.prs.map((p) => p.state), ['merged', 'merged']);
+  assert.match(g.prs[0].body, /Closes #1/);
+  assert.equal(await s.git.hasLanded('T3'), true);
+  assert.ok(fs.existsSync(path.join(s.dir, 'src/T3.js')));
+});
+
+test('on GitHub: a crash right after merging does not merge twice', async (t) => {
+  const hub = github(t);
+  const s = await setup(t, [ticket('T2')], {}, { host: 'github', gh: hub.gh });
+  hub.set({ crashAfterMerge: true });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done' });
+  assert.equal(hub.state().prs.length, 1);
+  assert.equal(hub.state().log.filter((l) => l.startsWith('pr merge')).length, 1);
+});
+
+test('on GitHub: a ticket that was set aside says why on its issue', async (t) => {
+  const hub = github(t);
+  const s = await setup(t, [ticket('T2')], { builder: () => { throw new AgentFailed('gave up'); }, debugger: () => { throw new AgentFailed('gave up'); } }, { host: 'github', gh: hub.gh });
+  await s.ctx.host.openIssues(s.run.tickets);
+  await s.build();
+  assert.deepEqual(hub.state().issues[0].labels, ['needs-human']);
+  assert.match(hub.state().issues[0].comments[0], /gave up/);
+});
+
+test('on GitHub: the automated checks are waited for', async (t) => {
+  const hub = github(t);
+  const s = await setup(t, [], {}, { host: 'github', gh: hub.gh });
+  hub.set({ runs: [{ status: 'completed', conclusion: 'success' }] });
+  assert.equal(await s.ctx.host.checks(), 'passed');
+  hub.set({ runs: [{ status: 'completed', conclusion: 'success' }, { status: 'completed', conclusion: 'failure' }] });
+  assert.equal(await s.ctx.host.checks(), 'failed');
+  hub.set({ runs: [] });
+  assert.equal(await s.ctx.host.checks(), 'none');
+});

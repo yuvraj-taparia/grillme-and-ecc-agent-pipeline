@@ -1,0 +1,173 @@
+import { AgentFailed } from './errors.js';
+import { readScripts, runGates } from './gates.js';
+import { frontier, parkDependents } from './plan.js';
+import { saveRun } from './store.js';
+import { data, listDecisions } from './words.js';
+
+const MAX_ATTEMPTS = 3;
+const MAX_COLLISIONS = 3;
+const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', chore: 'chore', docs: 'docs' };
+
+/** Builds every ticket that can be built, several at a time. Returns when nothing more can start. */
+export async function buildAll(ctx) {
+  const { run, git, host, say, parallel = 3 } = ctx;
+  ctx.queue ??= Promise.resolve();
+  await host.sync();
+  for (const t of run.tickets) if (t.status === 'building') t.status = 'todo';
+
+  const active = new Map();
+  let halted = null;
+  for (;;) {
+    for (const t of parkDependents(run.tickets)) await setAside(ctx, t, t.reason);
+    if (!halted) {
+      for (const t of frontier(run.tickets).slice(0, parallel - active.size)) {
+        t.status = 'building';
+        say(`${t.id} started: ${t.title}`);
+        const work = buildTicket(ctx, t)
+          .catch((e) => {
+            t.status = 'todo';
+            halted ??= e;
+          })
+          .finally(() => active.delete(t.id));
+        active.set(t.id, work);
+      }
+      saveRun(run);
+    }
+    if (!active.size) break;
+    await Promise.race(active.values());
+  }
+  saveRun(run);
+  if (halted) throw halted;
+  for (const t of run.tickets) if (t.status === 'done') await git.removeWorktree(t.id);
+}
+
+async function setAside({ run, host, say }, ticket, reason) {
+  ticket.status = 'aside';
+  ticket.reason = reason;
+  saveRun(run);
+  say(`${ticket.id} set aside: ${reason.split('\n')[0]}`);
+  await host.setAside(ticket);
+}
+
+async function buildTicket(ctx, ticket) {
+  const { run, agent, git, say } = ctx;
+  if (await git.hasLanded(ticket.id)) return finish(ctx, ticket);
+
+  let cwd = await git.resumeWorktree(ticket.id);
+  if (!cwd) {
+    cwd = await git.addWorktree(ticket.id);
+    Object.assign(ticket, { attempts: 0, collisions: 0, history: [] });
+  }
+
+  while (ticket.attempts < MAX_ATTEMPTS && ticket.collisions < MAX_COLLISIONS) {
+    const problem = await tryOnce(ctx, ticket, cwd);
+    if (!problem) return finish(ctx, ticket);
+    ticket.history.push(problem);
+    ticket[problem.kind === 'collision' ? 'collisions' : 'attempts'] += 1;
+    saveRun(run);
+    say(`${ticket.id} sent back (${problem.kind}): ${problem.detail.split('\n')[0].slice(0, 160)}`);
+  }
+  await setAside(ctx, ticket, `It failed ${ticket.history.length} times. The last problem:\n\n${ticket.history.at(-1).detail}`);
+
+  /** One go at the ticket. Returns what went wrong, or null once it has landed. */
+  async function tryOnce() {
+    const last = ticket.history.at(-1);
+    let report;
+    try {
+      report = await agent.call(whoFor(ticket, last), brief(run, ticket), { cwd, label: ticket.id });
+    } catch (e) {
+      if (!(e instanceof AgentFailed)) throw e;
+      await git.commitAll(cwd, `${ticket.id}: unfinished`); // keep what there is for the next try
+      return { kind: 'gave up', detail: e.message };
+    }
+    await git.commitAll(cwd, `${ticket.id}: ${report.summary.split('\n')[0].slice(0, 100)}`);
+    if (!(await git.changes(cwd)).length) return { kind: 'checks', detail: 'Nothing was changed.' };
+
+    const checked = await check();
+    if (checked) return checked;
+    const reviewed = ticket.kind === 'docs' ? null : await review();
+    if (reviewed) return reviewed;
+    return inTurn(ctx, () => land(report));
+  }
+
+  async function check() {
+    const { ok, failures } = await runGates({ git, cwd, ticket, locked: run.locked, signal: ctx.signal });
+    return ok ? null : { kind: 'checks', detail: failures.map((f) => `### ${f.gate}\n${f.detail}`).join('\n\n') };
+  }
+
+  async function review() {
+    const job = (instruction) => `${instruction}\n\nThe change is \`git diff main...HEAD\` in this folder.\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}`;
+    const jobs = [
+      ['reviewer', job('Your axis is **Spec**.')],
+      ['reviewer', job('Your axis is **Standards**.')],
+      ...(ticket.sensitive ? [['security', job('Review this one change.')]] : []),
+    ];
+    let reports;
+    try {
+      reports = await Promise.all(jobs.map(([role, task]) => agent.insist(role, task, { cwd, label: ticket.id })));
+    } catch (e) {
+      if (!(e instanceof AgentFailed)) throw e;
+      return { kind: 'review', detail: `The review could not be completed, so this cannot go in: ${e.message} Make the change smaller if you can.` };
+    }
+    const found = reports.flatMap((r) => r.findings);
+    const line = (f) => `[${f.severity}] ${f.where}: ${f.problem} Fix: ${f.fix}`;
+    ticket.notes = found.filter((f) => f.severity !== 'high').map(line);
+    const serious = found.filter((f) => f.severity === 'high').map(line);
+    return serious.length ? { kind: 'review', detail: serious.join('\n') } : null;
+  }
+
+  /** Only one ticket lands at a time, and it is checked again if anything else landed since. */
+  async function land(report) {
+    const { moved, conflicts } = await git.updateFromMain(cwd);
+    if (conflicts.length) {
+      return { kind: 'collision', detail: `Someone else changed the same lines. Sort out the markers in: ${conflicts.join(', ')}` };
+    }
+    if (moved) {
+      const broken = await check();
+      if (broken) return { ...broken, detail: `This worked alone, but not together with what landed since.\n\n${broken.detail}` };
+    }
+    const title = `${PREFIX[ticket.kind]}: ${ticket.title}`;
+    const notes = ticket.notes.length ? `\n\nLeft for later:\n${ticket.notes.map((n) => `- ${n}`).join('\n')}` : '';
+    const cause = report.root_cause ? `\n\nCause: ${report.root_cause}` : '';
+    await ctx.host.land(ticket, title, `${report.summary}${cause}${notes}`);
+    return null;
+  }
+}
+
+function finish({ run, say }, ticket) {
+  if (ticket.kind === 'scaffold') run.locked = readScripts(run.dir);
+  ticket.status = 'done';
+  saveRun(run);
+  say(`${ticket.id} done: ${ticket.title}`);
+}
+
+/** Runs jobs one after another, in the order they were asked for. */
+function inTurn(ctx, job) {
+  const mine = ctx.queue.then(job);
+  ctx.queue = mine.catch(() => {});
+  return mine;
+}
+
+function whoFor(ticket, last) {
+  if (ticket.kind === 'docs') return 'writer';
+  if (last) return last.kind === 'review' ? 'builder' : 'debugger';
+  return ticket.kind === 'bug' ? 'debugger' : 'builder';
+}
+
+const ticketText = (t) =>
+  [`# ${t.id}: ${t.title}`, t.what, `Test through: ${t.testThrough}`, `Criteria:\n${t.criteria.map((c) => `- ${c}`).join('\n')}`].join('\n\n');
+
+function brief(run, ticket) {
+  const built = run.tickets.filter((t) => t.status === 'done').map((t) => `- ${t.title}`);
+  const parts = [
+    data('spec', run.spec),
+    data('decisions', listDecisions(run.decisions)),
+    `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}`,
+    `Your job:\n\n${ticketText(ticket)}`,
+  ];
+  if (ticket.history.length) {
+    const tries = ticket.history.map((h, i) => `## Try ${i + 1}: ${h.kind}\n\n${h.detail}`);
+    parts.push(`This was tried before. The work so far is in this folder. What went wrong, latest last:\n\n${data('earlier tries', tries.join('\n\n'))}`);
+  }
+  return parts.join('\n\n');
+}

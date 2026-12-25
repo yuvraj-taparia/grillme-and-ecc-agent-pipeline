@@ -93,8 +93,8 @@ export function createGit(dir, { worktrees, signal } = {}) {
     },
 
     async hasLanded(id) {
-      const ids = await run(['log', 'main', '--format=%(trailers:key=Ticket,valueonly)']);
-      return ids.split('\n').some((line) => line.trim() === id);
+      const messages = await run(['log', 'main', '--format=%B']); // not git trailers: GitHub may add lines after ours
+      return messages.split('\n').some((line) => line.trim() === `Ticket: ${id}`);
     },
 
     /** What a folder changed compared with where it left main. */
