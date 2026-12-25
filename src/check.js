@@ -2,7 +2,7 @@ import { buildAll } from './build.js';
 import { lookCost } from './budget.js';
 import { AgentFailed, BudgetExhausted } from './errors.js';
 import { install, runChecks } from './gates.js';
-import { newTicket } from './plan.js';
+import { mainJobDoc, newTicket } from './plan.js';
 import { proveMain } from './prove.js';
 import { serve } from './serve.js';
 import { saveRun } from './store.js';
@@ -126,6 +126,8 @@ async function look(ctx) {
   const cwd = await buildMain(ctx);
   const known = run.tickets.filter((t) => t.status === 'aside' && !needless(t)).map((t) => `- ${t.title}`);
   const spec = data('spec', run.spec);
+  // The customer hears what it does and how it looks, not how it was to be built or what it might earn.
+  const promised = run.functional ? data('spec', `${run.functional.trim()}\n\n${mainJobDoc(run.mainJob)}\n\n## Look\n\n${run.look.trim()}`) : spec;
   const knownText = known.length ? `Known to be missing or broken, so do not report these again:\n${known.join('\n')}` : '';
   const hasPage = run.mode === 'improve' ? run.hasPage : true;
   let site;
@@ -138,7 +140,7 @@ async function look(ctx) {
   try {
     const where = hasPage ? `The product is running at ${site.url}` : 'The project is in this folder, installed and built.';
     const call = { cwd, label: 'check', ceiling: 'finishing' };
-    const ask = () => agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), call);
+    const ask = () => agent.insist(hasPage ? 'tester' : 'user', [where, promised, knownText].join('\n\n'), call);
     let failed;
     let short = false;
     const noAnswer = (e) => {

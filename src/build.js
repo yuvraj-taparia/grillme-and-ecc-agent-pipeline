@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { expectedCost } from './budget.js';
+import { designAndStart, expectedCost } from './budget.js';
 import { AgentFailed, BudgetExhausted } from './errors.js';
 import { readScripts, runGates, touchedChecks } from './gates.js';
 import { byValue, frontier, parkDependents } from './plan.js';
@@ -11,6 +11,7 @@ const MAX_ATTEMPTS = 3;
 const MAX_COLLISIONS = 3;
 const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', fix: 'fix', chore: 'chore', docs: 'docs' };
 
+const UNCHANGED = 'Nothing was changed.';
 const NO_MONEY = 'There was not enough money left for it.';
 /** A planned feature the main job does not need. These are what gets left out when money runs short. */
 const optional = (t) => !t.main && t.id.startsWith('T');
@@ -108,6 +109,7 @@ async function buildTicket(ctx, ticket, ahead) {
   if (!cwd) {
     cwd = await git.addWorktree(ticket.id);
     Object.assign(ticket, { attempts: 0, collisions: 0, history: [] });
+    delete ticket.design; // it may describe work that went with the folder
   }
 
   try {
@@ -124,6 +126,7 @@ async function buildTicket(ctx, ticket, ahead) {
       ticket[problem.kind === 'collision' ? 'collisions' : 'attempts'] += 1;
       saveRun(run);
       say(`${ticket.id} sent back (${problem.kind}): ${problem.detail.split('\n')[0].slice(0, 160)}`);
+      if (problem.detail === UNCHANGED && ticket.severity && !ticket.repair) break; // nothing left to fix, so the next look decides
     }
   } finally {
     leave?.();
@@ -149,6 +152,7 @@ async function buildTicket(ctx, ticket, ahead) {
 
   /** Works out how, before anyone builds. Saved, so a stop does not pay for it twice. */
   async function design() {
+    if (ctx.budget && !ctx.budget.fits(designAndStart(whoFor(ticket, ticket.history.at(-1))), ceilingFor(ticket))) return; // the last money goes to the work itself
     try {
       const made = await agent.insist('designer', brief(run, ticket, { designing: true }), forTicket());
       if (!made.design.trim()) return;
@@ -183,7 +187,7 @@ async function buildTicket(ctx, ticket, ahead) {
         ticket.settled = true; // already right
         return null;
       }
-      return failed({ kind: 'checks', detail: 'Nothing was changed.', needless: true });
+      return failed({ kind: 'checks', detail: UNCHANGED, needless: true });
     }
 
     const checked = await check();
@@ -211,7 +215,7 @@ async function buildTicket(ctx, ticket, ahead) {
     const warning = touched.length
       ? `\n\nThis changed old tests or check settings. Read each of these changes. If one was weakened to let the work through, that is \`high\`: ${touched.join(', ')}`
       : '';
-    const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.${warning}\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}${claims}`;
+    const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.${warning}\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}\n\nThe spec describes the whole product. This ticket is one part of it, and other tickets do the rest. Something the spec asks for but this ticket does not is not a finding, unless this change breaks it.${ticket.design ? `\n\nThe design it was built from, for information. The ticket and the spec decide, not this:\n\n${data('design', ticket.design)}` : ''}${claims}`;
     const jobs = [
       ['reviewer', job('Your axis is **Spec**.')],
       ['reviewer', job('Your axis is **Standards**.')],
@@ -279,13 +283,18 @@ const ticketText = (t) =>
 function brief(run, ticket, { designing = false } = {}) {
   const leftOut = run.tickets.filter((t) => t.status === 'aside').map((t) => `- ${t.title}`);
   const built = run.tickets.filter((t) => t.status === 'done').map((t) => `- ${t.title}`);
+  const others = run.tickets
+    .filter((t) => t !== ticket && t.kind !== 'docs' && ['todo', 'building'].includes(t.status))
+    .map((t) => `- ${t.id}: ${t.title}${t.status === 'building' ? ' (being built right now by someone else)' : ''}`);
+  const later = built.length ? '\n\nIf one of these is not in your folder, it landed after you started and will be merged in later. Do not build it again.' : '';
   const parts = [
     data('spec', run.spec),
     data('decisions', listDecisions(run.decisions)),
     ...(ticket.kind === 'docs' && leftOut.length ? [`Planned but left out, so do not describe these as working:\n${leftOut.join('\n')}`] : []),
     run.mode === 'improve'
-      ? `This project already exists. Read it first and keep to its own ways. Its checks, which are locked: ${['typecheck', 'lint', 'test', 'build'].filter((s) => run.locked[s]).map((s) => `npm run ${s}`).join(', ')}.\n\nFinished so far this time:\n${built.join('\n') || 'Nothing yet.'}`
-      : `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}`,
+      ? `This project already exists. Read it first and keep to its own ways. Its checks, which are locked: ${['typecheck', 'lint', 'test', 'build'].filter((s) => run.locked[s]).map((s) => `npm run ${s}`).join(', ')}.\n\nFinished so far this time:\n${built.join('\n') || 'Nothing yet.'}${later}`
+      : `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}${later}`,
+    ...(others.length ? [`Other tickets will do these, so leave them out:\n${others.join('\n')}`] : []),
     `Your job:\n\n${ticketText(ticket)}`,
   ];
   if (ticket.design) parts.push(`The design to follow:\n\n${data('design', ticket.design)}`);

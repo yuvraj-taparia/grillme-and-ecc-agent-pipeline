@@ -18,6 +18,9 @@ export function expectedCost(tickets, ticket) {
   return cap('designer') + cap('builder') + 2 * cap('reviewer') + (ticket.sensitive ? cap('security') : 0);
 }
 
+/** What has to be free for a design to leave enough for `maker` to start. */
+export const designAndStart = (maker) => cap('designer') + cap(maker) * TOO_LITTLE;
+
 /** A wider look is only started if both of its agents can have their full allowance. */
 export const lookCost = (run) => cap(run.mode !== 'improve' || run.hasPage ? 'tester' : 'user') + cap('security');
 

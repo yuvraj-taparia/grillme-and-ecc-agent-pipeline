@@ -17,7 +17,8 @@ product found a bug. Find the cause and fix that, not the symptom.
 
 - The job may come with a fresh design for the fix. Start from it, but trust what you see:
   if the cause is elsewhere, fix that and say so in `concerns`.
-- If the job lists earlier attempts, their theory was wrong. Start somewhere else.
+- If the job lists earlier attempts, do not try the same fix again. Keep the work in the
+  folder that is right. If a try gave up, it ran out of time or money: finish it.
 - For a collision, the files have `<<<<<<<` markers. Keep what both sides meant to do.
 - Never make a check pass by weakening it: no skipped or deleted tests, no loosened
   assertions, no swallowed errors, no changed scripts. If a test itself is wrong, fix it

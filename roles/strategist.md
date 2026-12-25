@@ -26,4 +26,11 @@ line, use only plain commands: no pipes and no typed answers.
 
 `name` is short. `pitch` is one plain sentence.
 
+- Decisions marked "(the owner said so)" are final. Follow the other decisions too.
+- A new product has to be useful with no keys, accounts or payments to set up. If something
+  needs one, make it optional. The main job must never need one, nor a second person, a
+  second device or an email.
+- What you say about earning money goes in `business` only. It is not a feature unless a
+  decision asks for it.
+
 If the job says the project already exists, read it first and plan only what changes.

@@ -17,7 +17,7 @@ ideamill make "a page that splits a restaurant bill between friends"
 | Business and functional plan | Strategist | Who it is for, why they would pick it, what it does, and the main job in steps |
 | Architecture and overall design | Architect | The parts, how data moves, the screens and the look |
 | Technical plan | Planner | Libraries, data, risks, and the work split into GitHub issues |
-| Design and develop, in a loop | Designer, builders, reviewers, debugger | For each issue: a design, then tests and code, then checks and reviews. If anything fails, that design is thrown away and it is designed again, then developed again |
+| Design and develop, in a loop | Designer, builders, reviewers, debugger | For each issue: a design, then tests and code, then checks and reviews. If a check or review fails, that design is thrown away and it is designed again, then developed again |
 | Check | Prover, customer, security reviewer, writer | The main job performed in a real browser, bugs sent back to be fixed, the README, then the main job performed again |
 | Ship | No agents | Automated checks, a release if it is Ready, a private preview and a report |
 
@@ -37,8 +37,8 @@ Agents do the work, but a program runs them, and it does not take their word for
 - Skipped, removed or deleted tests, changed scripts and committed secrets are refused.
   Reviewers are told about any old test or check setting that was touched.
 - It counts visits to the product, so a tester cannot claim to have tried it.
-- Design and develop goes round at most three times for one issue. After that it sets the issue
-  aside, carries on, and says so in the report.
+- One issue is designed and developed at most three times, and collisions with other work are
+  sorted out at most three times. After that it sets the issue aside, carries on, and says so.
 - It stays within your spending limit. A quarter is kept back for finishing and checking, so when
   money runs short it leaves out the least valuable features and lists them. It saves after every
   step, so it can carry on later.
