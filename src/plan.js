@@ -84,6 +84,7 @@ export const toTickets = ({ tickets }, { existing = false } = {}) =>
       blockedBy: i && !existing && !t.blocked_by.length ? [tickets[0].id] : t.blocked_by,
       sensitive: t.sensitive,
       main: Boolean(t.main),
+      touches: [...new Set(t.touches ?? [])],
     }),
   );
 

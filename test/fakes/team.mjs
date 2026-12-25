@@ -10,7 +10,7 @@ const counted = (name) => {
   fs.writeFileSync(file, String(n + 1));
   return n;
 };
-const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: scene.sensitive === id, main: id === 'T1' });
+const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: scene.sensitive === id, touches: scene.touches?.[id] ?? [], main: id === 'T1' });
 const main_job = [{ do: 'Open the page', see: 'A greeting' }, { do: 'Type a name', see: 'It greets you by name' }];
 const piece = (id) => scene.second ? {
   [`src/${id}.js`]: `export const value = '${id}';\nexport const more = 'second';\n`,
@@ -64,6 +64,12 @@ async function play({ role, prompt, cwd }) {
     case 'writer':
       write(cwd, { 'README.md': '# Greeter\n' });
       return done;
+    case 'critic':
+      if (scene.noCritic) return { raw: JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 }), exit: 1 };
+      return { verdict: 'ok', problems: scene.critic ?? [] };
+    case 'interface-reviewer':
+    case 'data-reviewer':
+      return { summary: 'fine', findings: [] };
     case 'reviewer':
       return { summary: 'fine', findings: (scene.review ?? []).map((severity) => ({ severity, where: 'x.js:1', problem: `review ${severity}`, fix: 'y' })) };
     case 'security':
@@ -102,7 +108,7 @@ export default async (call) => {
   if (price && scene.unfinished === call.role) return result({ subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: price });
   const answer = await play(call);
   // Free unless asked, so the limits in the older tests still mean what they did.
-  if (['strategist', 'architect', 'designer'].includes(call.role) && !scene.fullPrice) return answer;
+  if (['strategist', 'architect', 'designer', 'critic'].includes(call.role) && !scene.fullPrice) return answer;
   if (price && answer?.raw === undefined) return result({ total_cost_usd: price, structured_output: answer });
   if (!scene.cost || answer?.raw !== undefined) return answer;
   return result({ total_cost_usd: scene.greedy?.includes(id) ? cap : Math.min(scene.cost, cap), structured_output: answer });

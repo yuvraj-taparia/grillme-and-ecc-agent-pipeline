@@ -32,6 +32,10 @@ Each ticket gets a detailed design just before it is built, so leave the details
 - `blocked_by` lists real dependencies only. Tickets that can run at the same time should
   touch different files where possible; two that must edit the same file should be ordered.
 - `test_through` names where tests go in: the page, a component or a module's public functions.
+- `touches` lists what a specialist should check: `interface` if it changes what people see
+  or do on the screen, `data` if it changes what is stored or how it is saved, loaded or sent.
+  Each one adds a review that costs money. Name one only where a mistake would really hurt:
+  most tickets need one at most, and some need none.
 - `sensitive` is true if it touches sign-in, personal data, payments, uploads, rendering
   what users typed, or calls to other services.
 

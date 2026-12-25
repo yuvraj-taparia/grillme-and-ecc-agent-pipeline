@@ -17,7 +17,7 @@ import { deployPreview, publish } from './preview.js';
 import { readScripts, runChecks } from './gates.js';
 import { decisionsDoc, releaseNotes, researchDoc, writeReport } from './report.js';
 import { NOT_WORKING, READY, verdict } from './verdict.js';
-import { BudgetExhausted, RunStopped, WaitedTooLong } from './errors.js';
+import { AgentFailed, BudgetExhausted, RunStopped, WaitedTooLong } from './errors.js';
 import { clearLeftovers } from './leftovers.js';
 import { serve } from './serve.js';
 import { loadRun, lockRun, paths, saveRun } from './store.js';
@@ -27,7 +27,7 @@ import { data, listDecisions } from './words.js';
 const templates = path.join(path.dirname(fileURLToPath(import.meta.url)), '../templates');
 const VERSION = 'v0.1.0';
 
-const stages = { prepare, grill, research, business, architecture, plan, build, check: checkProduct, ship };
+const stages = { prepare, grill, research, business, architecture, plan, critique, build, check: checkProduct, ship };
 const order = Object.keys(stages);
 const READING = 'reading'; // a clean copy of an existing project, for the ones who only need to look
 
@@ -237,7 +237,8 @@ async function research(ctx) {
 }
 
 /** Asks for something the program can check, and once more with what was wrong. */
-async function askChecked(ctx, role, job, check, what) {
+async function askChecked(ctx, role, job, check, what, again) {
+  if (again) job += `\n\n${again}`;
   const cwd = await readingRoom(ctx);
   let made = await ctx.agent.insist(role, job, { cwd });
   let problems = check(made);
@@ -256,39 +257,97 @@ const functionalDoc = (run) => `# Functional plan\n\n${run.functional.trim()}\n\
 const architectureDoc = (run) => `# Architecture\n\n${run.architecture.trim()}\n\n# Overall design\n\n${run.look.trim()}`;
 
 /** What it is for and what it does, before anyone thinks about how to build it. */
-async function business(ctx) {
+async function business(ctx, again) {
   const { run, say } = ctx;
-  const made = await askChecked(ctx, 'strategist', known(run).join('\n\n'), (m) => [...blank(m, 'name', 'business', 'functional'), ...checkSteps(m.main_job)], 'business plan');
+  const made = await askChecked(ctx, 'strategist', known(run).join('\n\n'), (m) => [...blank(m, 'name', 'business', 'functional'), ...checkSteps(m.main_job)], 'business plan', again);
   Object.assign(run, { name: made.name, pitch: made.pitch, business: made.business, functional: made.functional, mainJob: numberSteps(made.main_job) });
   say(`${run.name}: ${run.pitch.split('\n')[0]}`);
 }
 
 /** The overall shape and look that every ticket has to fit into. */
-async function architecture(ctx) {
+async function architecture(ctx, again) {
   const { run, say } = ctx;
   const job = [...known(run), data('business plan', businessDoc(run)), data('functional plan', functionalDoc(run))].join('\n\n');
-  const made = await askChecked(ctx, 'architect', job, (m) => blank(m, 'architecture', 'design'), 'architecture');
+  const made = await askChecked(ctx, 'architect', job, (m) => blank(m, 'architecture', 'design'), 'architecture', again);
   Object.assign(run, { architecture: made.architecture, look: made.design });
   say('The architecture and the overall design are decided.');
 }
 
-const ticketsDoc = (tickets) => ['## Tickets', '', ...tickets.map((t) => `- ${t.id}: ${t.title}${t.main ? ' (main job)' : ''}`)].join('\n');
+const RISKS = '# Risks to watch';
+const ticketsDoc = (tickets, full) =>
+  ['## Tickets', '', ...tickets.map((t) => `- ${t.id}: ${t.title}${t.main ? ' (main job)' : ''}${full ? `\n  ${t.what}\n  Waits for: ${t.blockedBy.join(', ') || 'nothing'}\n${t.criteria.map((c) => `  - ${c}`).join('\n')}` : ''}`)].join('\n');
 
 /** The technical plan, and the tickets it is built in. */
-async function plan(ctx) {
-  const { run, agent, git, host, say } = ctx;
+async function plan(ctx, again) {
+  const { run, say } = ctx;
   const existing = run.mode === 'improve';
-  const cwd = await readingRoom(ctx);
-  if (!run.spec) {
+  if (!run.spec || again) {
     const plans = [businessDoc(run), functionalDoc(run), architectureDoc(run)];
     const job = [about(run), data('decisions', listDecisions(run.decisions)), data('plans', plans.join('\n\n'))].join('\n\n');
-    const made = await askChecked(ctx, 'planner', job, (m) => [...blank(m, 'technical'), ...checkPlan(m, { existing })], 'plan');
+    const made = await askChecked(ctx, 'planner', job, (m) => [...blank(m, 'technical'), ...checkPlan(m, { existing })], 'plan', again);
     run.technical = made.technical;
     const spec = [...plans, `# Technical plan\n\n${made.technical.trim()}`].join('\n\n');
     Object.assign(run, { needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), spec });
     saveRun(run);
   }
   say(`${run.name}: ${run.tickets.length} tickets.`);
+}
+
+const AUTHORS = { business, architecture, technical: plan };
+const lastPlan = {
+  business: (run) => `${businessDoc(run)}\n\n${functionalDoc(run)}`,
+  architecture: architectureDoc,
+  technical: (run) => `# Technical plan\n\n${run.technical}\n\n${ticketsDoc(run.tickets, true)}`,
+};
+
+/**
+ * Someone who wrote none of it reads all the plans before any money goes into building. What would sink the
+ * product, or any real mistake in the tickets, sends that plan back to its author, with every plan that rests on it. Once only: then it is built.
+ */
+async function critique(ctx) {
+  const { run, agent, say } = ctx;
+  if (!run.critique && run.functional) {
+    const all = Object.values(lastPlan).map((doc) => doc(run)).join('\n\n');
+    const job = [about(run), data('decisions', listDecisions(run.decisions)), data('plans', all)].join('\n\n');
+    let problems = [];
+    try {
+      problems = (await agent.insist('critic', job, { cwd: await readingRoom(ctx) })).problems.filter((p) => p.problem.trim());
+    } catch (e) {
+      if (!(e instanceof AgentFailed)) throw e;
+      say(`Nobody could be found to challenge the plans: ${e.message.split('\n')[0]}`);
+    }
+    const order = Object.keys(AUTHORS);
+    // Builders can keep a risk in mind, but they cannot change a ticket. So those go back sooner, and nothing rests on them yet.
+    const from = order.findIndex((name) => problems.some((p) => p.plan === name && (p.severity === 'high' || (name === 'technical' && p.severity === 'medium'))));
+    const redo = from < 0 ? [] : order.slice(from);
+    // What an author is told to fix is not passed on as a risk as well.
+    run.critique = { problems, redo, watch: problems.filter((p) => p.severity === 'medium' && !redo.includes(p.plan)) };
+    saveRun(run);
+    say(from < 0 ? `The plans hold up. ${problems.length} thing(s) to watch.` : `The critic sent back: ${run.critique.redo.join(', ')}`);
+  }
+  while (run.critique?.redo.length) {
+    const [name] = run.critique.redo;
+    const mine = run.critique.problems.filter((p) => p.plan === name);
+    await AUTHORS[name](ctx, [
+      mine.length
+        ? `You wrote this plan before. Before anything was built, someone who did not write it found these problems. Fix each one that is right, and keep the rest of the plan as it was:\n\n${data('problems', mine.map((p) => `- [${p.severity}] ${p.problem} Fix: ${p.fix}`).join('\n'))}`
+        : 'You wrote this plan before, and a plan it rests on has changed since. Bring yours up to date, and change no more than that needs.',
+      data('your last plan', lastPlan[name](run)),
+    ].join('\n\n'));
+    run.critique.redo.shift();
+    saveRun(run);
+  }
+  const watch = run.critique?.watch ?? [];
+  if (watch.length && !run.spec.includes(RISKS)) run.spec += `\n\n${RISKS}\n\n${watch.map((p) => `- ${p.problem} ${p.fix}`).join('\n')}`;
+  saveRun(run);
+  await recordPlans(ctx);
+}
+
+/** Writes the plans down where the owner can read them, and opens an issue for every ticket. */
+async function recordPlans(ctx) {
+  const { run, git, host, say } = ctx;
+  const existing = run.mode === 'improve';
+  const cwd = await readingRoom(ctx);
 
   const docs = {
     ...(run.functional

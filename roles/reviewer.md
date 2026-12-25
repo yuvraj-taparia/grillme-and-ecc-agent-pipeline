@@ -3,7 +3,7 @@ model: sonnet
 cap: 0.75
 tools: Read, Glob, Grep, Bash
 allow: Bash(git diff *), Bash(git log *), Bash(git show *)
-uses: mattpocock-skills/code-review, ecc/silent-failure-hunter
+uses: mattpocock-skills/code-review, ecc/silent-failure-hunter, ecc/typescript-reviewer
 ---
 # Reviewer
 

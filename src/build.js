@@ -219,6 +219,7 @@ async function buildTicket(ctx, ticket, ahead) {
     const jobs = [
       ['reviewer', job('Your axis is **Spec**.')],
       ['reviewer', job('Your axis is **Standards**.')],
+      ...(ticket.touches ?? []).map((what) => [`${what}-reviewer`, job('Review this one change.')]),
       ...(ticket.sensitive ? [['security', job('Review this one change.')]] : []),
     ];
     let reports;

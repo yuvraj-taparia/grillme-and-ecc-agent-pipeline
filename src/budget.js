@@ -15,7 +15,7 @@ export function expectedCost(tickets, ticket) {
   if (ticket.kind === 'docs') return cap('writer');
   const landed = built(tickets); // without the docs, which cost far less and would make everything look cheap
   if (landed.length) return landed.reduce((sum, t) => sum + t.cost, 0) / landed.length;
-  return cap('designer') + cap('builder') + 2 * cap('reviewer') + (ticket.sensitive ? cap('security') : 0);
+  return cap('designer') + cap('builder') + 2 * cap('reviewer') + (ticket.sensitive ? cap('security') : 0) + (ticket.touches ?? []).reduce((sum, what) => sum + cap(`${what}-reviewer`), 0);
 }
 
 /** What has to be free for a design to leave enough for `maker` to start. */

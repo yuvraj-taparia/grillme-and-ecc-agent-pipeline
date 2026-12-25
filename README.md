@@ -17,7 +17,8 @@ ideamill make "a page that splits a restaurant bill between friends"
 | Business and functional plan | Strategist | Who it is for, why they would pick it, what it does, and the main job in steps |
 | Architecture and overall design | Architect | The parts, how data moves, the screens and the look |
 | Technical plan | Planner | Libraries, data, risks, and the work split into GitHub issues |
-| Design and develop, in a loop | Designer, builders, reviewers, debugger | For each issue: a design, then tests and code, then checks and reviews. If a check or review fails, that design is thrown away and it is designed again, then developed again |
+| Challenge the plans | Critic | Someone who wrote none of it reads all of it. What would sink the product goes back to its author, once |
+| Design and develop, in a loop | Designer, builders, reviewers, interface and data specialists, debugger | For each issue: a design, then tests and code, then checks and reviews. If a check or review fails, that design is thrown away and it is designed again, then developed again |
 | Check | Prover, customer, security reviewer, writer | The main job performed in a real browser, bugs sent back to be fixed, the README, then the main job performed again |
 | Ship | No agents | Automated checks, a release if it is Ready, a private preview and a report |
 
@@ -90,6 +91,8 @@ Handy options: `--budget 30` (dollars), `--alone` (ask nothing), `--local` (noth
 computer), `--model opus` (one model for everyone). `ideamill` on its own lists them all.
 
 ### Improving something you already have
+
+This is also how you ask for a change to a product ideamill made: run it in that folder.
 
 ```bash
 cd my-project && ideamill improve "make it faster on phones"

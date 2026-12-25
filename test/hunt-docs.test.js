@@ -54,7 +54,7 @@ test('killed between committing the docs and landing them: they still land', asy
   // "Greeter: 2 tickets." is said after the plan is saved and before the docs are committed
   await assert.rejects(conduct(s.dir, { tools, input: { isTTY: false }, signal: stop.signal, say: (m) => /tickets\.$/.test(m) && stop.abort() }), /Stopped/);
   const run = loadRun(s.dir);
-  assert.equal(run.stage, 'plan');
+  assert.equal(run.stage, 'critique');
   const git = createGit(s.dir, { trunk: run.branch, runId: run.id.split('-').at(-1), worktrees: path.join(home, 'trees') });
   // what the program had done when it died: the commit, and not yet the landing
   await git.commitAll(git.treeOf('reading'), 'docs');
