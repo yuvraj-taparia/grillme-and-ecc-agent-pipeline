@@ -6,7 +6,7 @@ import { data, listDecisions } from './words.js';
 
 const MAX_ATTEMPTS = 3;
 const MAX_COLLISIONS = 3;
-const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', chore: 'chore', docs: 'docs' };
+const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', fix: 'fix', chore: 'chore', docs: 'docs' };
 
 /** Builds every ticket that can be built, several at a time. Returns when nothing more can start. */
 export async function buildAll(ctx) {
@@ -77,9 +77,11 @@ async function buildTicket(ctx, ticket) {
       report = await agent.call(whoFor(ticket, last), brief(run, ticket), { cwd, label: ticket.id });
     } catch (e) {
       if (!(e instanceof AgentFailed)) throw e;
+      ctx.fixtures?.(cwd);
       await git.commitAll(cwd, `${ticket.id}: unfinished`); // keep what there is for the next try
       return { kind: 'gave up', detail: e.message };
     }
+    ctx.fixtures?.(cwd);
     await git.commitAll(cwd, `${ticket.id}: ${report.summary.split('\n')[0].slice(0, 100)}`);
     if (!(await git.changes(cwd)).length) return { kind: 'checks', detail: 'Nothing was changed.' };
 
@@ -126,10 +128,11 @@ async function buildTicket(ctx, ticket) {
       const broken = await check();
       if (broken) return { ...broken, detail: `This worked alone, but not together with what landed since.\n\n${broken.detail}` };
     }
-    const title = `${PREFIX[ticket.kind]}: ${ticket.title}`;
+    const title = `${PREFIX[ticket.kind]}: ${ticket.title.split('\n')[0]}`;
     const notes = ticket.notes.length ? `\n\nLeft for later:\n${ticket.notes.map((n) => `- ${n}`).join('\n')}` : '';
     const cause = report.root_cause ? `\n\nCause: ${report.root_cause}` : '';
-    await ctx.host.land(ticket, title, `${report.summary}${cause}${notes}`);
+    // "Ticket: T2" on a line of its own is how landed work is recognised, so no agent may write one.
+    await ctx.host.land(ticket, title, `${report.summary}${cause}${notes}`.replace(/^\s*Ticket:/gm, 'Ticket'));
     return null;
   }
 }
@@ -151,7 +154,7 @@ function inTurn(ctx, job) {
 function whoFor(ticket, last) {
   if (ticket.kind === 'docs') return 'writer';
   if (last) return last.kind === 'review' ? 'builder' : 'debugger';
-  return ticket.kind === 'bug' ? 'debugger' : 'builder';
+  return ['bug', 'fix'].includes(ticket.kind) ? 'debugger' : 'builder';
 }
 
 const ticketText = (t) =>

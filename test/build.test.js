@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,6 +38,7 @@ async function setup(t, tickets, team, { host: kind = 'local', gh } = {}) {
   return { home, dir, run, git, agent, ctx, said, roles, build: () => buildAll(ctx), state: () => Object.fromEntries(run.tickets.map((x) => [x.id, x.status])) };
 }
 
+describe('build', { concurrency: 4 }, () => {
 test('independent tickets are built at the same time and all land', async (t) => {
   let now = 0, most = 0;
   const s = await setup(t, [ticket('T2'), ticket('T3'), ticket('T4', { blockedBy: ['T2'] })], {
@@ -225,4 +226,5 @@ test('on GitHub: the automated checks are waited for', async (t) => {
   assert.equal(await s.ctx.host.checks(), 'failed');
   hub.set({ runs: [] });
   assert.equal(await s.ctx.host.checks(), 'none');
+});
 });

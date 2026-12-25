@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.next/
+coverage/
+.vercel/
+.playwright-mcp/
+test-results/
+playwright-report/
+.ideamill/
+.DS_Store
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example

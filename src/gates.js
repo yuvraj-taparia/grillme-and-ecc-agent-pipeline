@@ -49,6 +49,8 @@ export async function runGates({ git, cwd, ticket, locked, signal, timeoutMs = 1
   }
   const envFiles = kept.filter((f) => IS_ENV_FILE.test(f));
   if (envFiles.length) fail('no secrets', `These files must not be committed: ${envFiles.join(', ')}`);
+  const automation = changes.map((c) => c.file).filter((f) => f.startsWith('.github/') && f !== '.github/workflows/ci.yml');
+  if (automation.length) fail('no other automation', `Only the program sets up GitHub automation. Remove: ${automation.join(', ')}`);
   const added = await git.addedLines(cwd, kept);
   if (added.some((l) => SECRET.test(l))) fail('no secrets', 'A private key or access token was added. Remove it.');
   if (added.some((l) => /^(<{7}|>{7}) /.test(l))) fail('no collision markers', 'Files still contain <<<<<<< or >>>>>>> markers.');

@@ -52,7 +52,7 @@ export const schemas = {
   tester: object({
     opened: { type: 'boolean' },
     tried: list(text),
-    bugs: list(object({ title: text, severity, steps: list(text), expected: text, actual: text })),
+    bugs: list(object({ title: text, severity, shows_in_a_test: { type: 'boolean' }, steps: list(text), expected: text, actual: text })),
     scores: object({ works: { type: 'number' }, design: { type: 'number' }, polish: { type: 'number' } }),
     verdict: text,
   }),

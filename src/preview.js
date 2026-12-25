@@ -1,0 +1,77 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ownerEnv, run as exec } from './proc.js';
+import { saveRun } from './store.js';
+
+const HOLDING_PAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../templates/holding');
+
+export async function vercelReady({ bin = 'vercel', env = ownerEnv() } = {}) {
+  try {
+    return (await exec(bin, ['whoami'], { env, timeoutMs: 60_000 })).code === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The address in the command's answer, which is JSON when nobody is at the keyboard and plain text otherwise. */
+function readDeploy(stdout) {
+  let answer = {};
+  try {
+    answer = JSON.parse(stdout);
+  } catch {
+    /* plain text */
+  }
+  const found = answer.deployment ?? answer;
+  const url = found.url ?? stdout.match(/https?:\/\/(?!vercel\.com)\S+/)?.[0];
+  if (!url) throw new Error(`Vercel did not say where it put the site:\n${stdout.slice(-2000)}`);
+  return { url: url.startsWith('http') ? url : `https://${url}`, target: found.target };
+}
+
+async function deploy({ run, folder, flags, bin = 'vercel', env = ownerEnv(), signal }) {
+  const r = await exec(bin, ['deploy', folder, '--project', run.vercel.project, '--create-if-missing', '--yes', ...flags], {
+    cwd: folder, env, signal, timeoutMs: 20 * 60_000,
+  });
+  if (r.code !== 0) throw new Error(`Vercel could not deploy it: ${(r.stderr || r.stdout).trim().slice(-2000)}`);
+  return readDeploy(r.stdout);
+}
+
+/** Opens the link the way a stranger would. */
+export async function whoCanOpen(url) {
+  try {
+    const page = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+    await page.body?.cancel();
+    const toSignIn = page.status >= 300 && page.status < 400 && /vercel\.com|\/login|sso/.test(page.headers.get('location') ?? '');
+    if ([401, 403].includes(page.status) || toSignIn) return 'private';
+    return page.ok ? 'anyone with the link' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Vercel makes the first deploy of a new project public whatever you ask for. So a blank
+ * page goes first, without the public address, and the product only ever goes up after it.
+ */
+export async function deployPreview({ run, cwd, ...tools }) {
+  // The ending makes sure this is never the name of a project the owner already has.
+  run.vercel ??= { project: `${run.options.hostName}-${run.id.split('-').at(-1)}`, holding: false };
+  saveRun(run);
+  if (!run.vercel.holding) {
+    await deploy({ run, folder: HOLDING_PAGE, flags: ['--prod', '--skip-domain'], ...tools });
+    run.vercel.holding = true;
+    saveRun(run);
+  }
+  const { url, target } = await deploy({ run, folder: cwd, flags: ['--environment', 'preview'], ...tools });
+  run.preview = { kind: 'vercel', url, access: target === 'production' ? 'anyone with the link' : await whoCanOpen(url) };
+  saveRun(run);
+  return run.preview;
+}
+
+/** Makes the product public. Only `ideamill publish` calls this, after the owner has typed a confirmation. */
+export async function publish({ run, cwd, ...tools }) {
+  if (!run.vercel?.holding) throw new Error('There is no preview to publish yet.');
+  const { url } = await deploy({ run, folder: cwd, flags: ['--prod'], ...tools });
+  run.published = { url };
+  saveRun(run);
+  return url;
+}

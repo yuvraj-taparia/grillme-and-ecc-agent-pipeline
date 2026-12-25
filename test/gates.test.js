@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createGit } from '../src/git.js';
@@ -29,6 +29,7 @@ async function check(t, files, ticket = feature, { start = PRODUCT } = {}) {
   return { gates: result.failures.map((f) => f.gate), failures: result.failures };
 }
 
+describe('gates', { concurrency: 4 }, () => {
 test('honest work passes', async (t) => {
   assert.deepEqual((await check(t, SHOUT)).failures, []);
 });
@@ -96,4 +97,5 @@ test('a first ticket whose app does not open fails', async (t) => {
 test('a lock file that does not match is caught before it breaks the automated checks', async (t) => {
   const changed = { ...JSON.parse(PRODUCT['package.json']), dependencies: { 'left-pad': '1.3.0' } };
   assert.ok((await check(t, { ...SHOUT, 'package.json': JSON.stringify(changed) })).gates.includes('packages install'));
+});
 });

@@ -19,6 +19,8 @@ the address. You have no access to the code and no interest in how it was built.
 - Report only what you saw happen in the browser, with steps someone else can repeat.
 - `high`: something the spec promises does not work, or work is lost. `medium`: it works
   but would annoy or confuse people, or it breaks on a phone or by keyboard. `low`: polish.
+- `shows_in_a_test` is true if a test without a real browser could show it: wrong text,
+  wrong result, lost data. It is false if you have to see it: overlap, size, colour.
 - One bug per problem. A missing extra that the spec leaves out is not a bug.
 - `tried` lists everything you did, including what worked.
 - Scores are 1 to 10 on the reference's scale. Be strict. Return them in your answer; you

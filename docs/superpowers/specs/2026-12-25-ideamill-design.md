@@ -23,6 +23,20 @@ products without babysitting them.
 6. **Ship.** Docs, automated checks, a release, a private preview link and a
    report of what was built and decided.
 
+## Improving something that exists
+
+Added on the owner's request while building: "use it on itself to create a better
+build". `ideamill improve "<goal>"` takes an existing npm project through the same
+steps, with these differences:
+
+- The project's own scripts are the checks, and they are locked. Its tests have to
+  pass before anything starts.
+- Work lands on a new branch. The owner's branch, and any files they have not
+  committed, are never touched.
+- There is no release and no deploy. The report says how to take the branch.
+- A project without a web page is tried out at the command line instead of in a browser.
+- An agent can never start another run, so a run on ideamill cannot spend twice.
+
 ## Rules
 
 - A program runs the steps. Agents cannot skip a failed test, merge, push,
@@ -36,7 +50,7 @@ products without babysitting them.
 
 - Goal: web apps, driven by Claude Code.
 - Not now: mobile apps, desktop apps, other coding agents, running as a hosted
-  service, changing a product that already exists.
+  service, improving projects that do not use npm.
 - Failure even if it works: publishing something without your OK, a green result
   that was never really tested, spending past the limit, losing work on a crash.
 
