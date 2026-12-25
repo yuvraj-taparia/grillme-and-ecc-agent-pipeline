@@ -10,7 +10,7 @@ const MAX_COLLISIONS = 3;
 const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', fix: 'fix', chore: 'chore', docs: 'docs' };
 
 /** Builds every ticket that can be built, several at a time. Returns when nothing more can start. */
-export async function buildAll(ctx) {
+export async function buildAll(ctx, { mainOnly = false } = {}) {
   const { run, git, host, say, parallel = 3 } = ctx;
   ctx.queue ??= Promise.resolve();
   await host.sync();
@@ -23,7 +23,7 @@ export async function buildAll(ctx) {
       await setAside(ctx, t, t.reason).catch((e) => (halted ??= e)); // others may still be working, so do not leave yet
     }
     if (!halted) {
-      for (const t of frontier(run.tickets).slice(0, parallel - active.size)) {
+      for (const t of frontier(run.tickets).filter((t) => t.main || !mainOnly).slice(0, parallel - active.size)) {
         t.status = 'building';
         say(`${t.id} started: ${t.title}`);
         const work = buildTicket(ctx, t)
@@ -44,7 +44,7 @@ export async function buildAll(ctx) {
   for (const t of run.tickets) if (t.status === 'done') await git.forget(t.id);
 }
 
-async function setAside({ run, host, say }, ticket, reason) {
+export async function setAside({ run, host, say }, ticket, reason) {
   ticket.status = 'aside';
   ticket.reason = reason;
   saveRun(run);

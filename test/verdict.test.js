@@ -26,8 +26,8 @@ test('a proved product with anything short is Works, with parts missing', () => 
   })) assert.equal(verdict(run(more), 'abc'), 'Works, with parts missing', name);
 });
 
-test('without a proof of exactly this version it is Not working yet', () => {
+test('a proof of an earlier version is something to hand over, never Ready; no proof is Not working yet', () => {
   assert.equal(verdict(run({ proof: undefined }), 'abc'), 'Not working yet');
-  assert.equal(verdict(run(), 'def'), 'Not working yet');
-  assert.equal(verdict(run(), undefined), 'Not working yet');
+  assert.equal(verdict(run(), 'def'), 'Works, with parts missing');
+  assert.equal(verdict(run(), undefined), 'Works, with parts missing');
 });

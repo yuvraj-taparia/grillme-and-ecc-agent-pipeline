@@ -14,15 +14,17 @@ const TREE = 'prove';
  * Has the main job performed on the trunk, and repaired while it is broken.
  * True once `run.proof` is for exactly the trunk's tree.
  */
-export async function proveMain(ctx) {
+export async function proveMain(ctx, options) {
   const { run, git, host, say } = ctx;
   for (;;) {
-    await buildAll(ctx); // also finishes a repair that was under way when a run was stopped
+    await buildAll(ctx, options); // also finishes a repair that was under way when a run was stopped
     if (!run.tickets.some((t) => t.main && t.status === 'done')) {
       run.unproved = 'No part of the main job could be built.';
       return false;
     }
-    if (run.proof?.tree === (await git.trunkTree())) return passed(run);
+    const tree = await git.trunkTree();
+    if (run.proof?.tree === tree) return passed(run);
+    if (run.gaveUpOn === tree) return false; // this very version was already given up on
 
     const result = await perform(ctx);
     if (result.proof) {
@@ -35,7 +37,7 @@ export async function proveMain(ctx) {
     say(`The main job was not proved: ${run.unproved.slice(0, 160)}`);
     const gaveUp = run.tickets.some((t) => t.repair && t.status === 'aside');
     // Unclear means there is nothing known to repair.
-    if (!result.broken || gaveUp || (run.repairs ?? 0) >= MAX_REPAIRS) return false;
+    if (!result.broken || gaveUp || (run.repairs ?? 0) >= MAX_REPAIRS) return giveUp(ctx);
 
     run.repairs = (run.repairs ?? 0) + 1;
     const ticket = newTicket({
@@ -52,14 +54,21 @@ export async function proveMain(ctx) {
     run.tickets.push(ticket);
     saveRun(run);
     await host.openIssues([ticket]);
-    await buildAll(ctx);
-    if (ticket.status === 'aside') return false;
+    await buildAll(ctx, options);
+    if (ticket.status === 'aside') return giveUp(ctx);
   }
+}
+
+async function giveUp({ run, git }) {
+  run.gaveUpOn = await git.trunkTree();
+  saveRun(run);
+  return false;
 }
 
 function passed(run) {
   run.repairs = 0;
   delete run.unproved;
+  delete run.gaveUpOn;
   saveRun(run);
   return true;
 }

@@ -13,7 +13,7 @@ const what = fs.existsSync(page) && fs.readFileSync(page, 'utf8').includes('Noth
 const first = !state.deploys.some((d) => d.project === flag('--project'));
 if (first && !args.includes('--create-if-missing')) (console.error('Error: Project not found'), process.exit(1));
 const target = args.includes('--prod') || first ? 'production' : 'preview';
-state.deploys.push({ project: flag('--project'), what, target, domain: target === 'production' && !args.includes('--skip-domain'), files: fs.readdirSync(args[1]) });
+state.deploys.push({ project: flag('--project'), what, target, domain: target === 'production' && !args.includes('--skip-domain'), files: fs.readdirSync(args[1]), src: fs.existsSync(path.join(args[1], 'src')) ? fs.readdirSync(path.join(args[1], 'src')) : [] });
 fs.writeFileSync(file, JSON.stringify(state));
 if (state.failOn === what) (console.error('Error: something went wrong'), process.exit(1));
 console.log(JSON.stringify({ status: 'ok', deployment: { url: state.url, target, ...(target === 'production' ? { productionUrl: `${state.url}/public` } : {}), inspectorUrl: 'https://vercel.com/me/x/1' } }));

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { conduct, publishRun } from '../src/conductor.js';
+import { handOver } from '../src/handover.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isAlive } from '../src/alive.js';
 import { createRun, loadRun, paths, saveRun } from '../src/store.js';
@@ -276,12 +277,83 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     assert.equal(run.verdict, 'Ready');
   });
 
-  test('work that was never proved cannot be published over a proved version', async (t) => {
+  test('publishing never deploys work that was not proved, only the proved version', async (t) => {
+    const s = await setup(t);
+    await s.go();
+    fs.writeFileSync(path.join(s.dir, 'unproved.txt'), 'later');
+    for (const args of [['add', 'unproved.txt'], ['-c', 'user.name=me', '-c', 'user.email=me@me', 'commit', '-qm', 'later']]) execFileSync('git', args, { cwd: s.dir });
+    await publishRun(s.dir, { tools: s.tools });
+    const last = s.vercel().deploys.at(-1);
+    assert.equal(last.domain, true);
+    assert.ok(last.files.includes('src') && !last.files.includes('unproved.txt'));
+  });
+
+  test('the main job is proved before any optional ticket starts, and if it cannot be, none is built', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    await s.go();
+    const calls = s.calls();
+    const first = calls.findIndex((c) => c.role === 'prover');
+    assert.ok(first >= 0 && first < calls.findIndex((c) => c.role === 'builder' && /# T[23]:/.test(c.prompt)));
+
+    const broken = await setup(t, { proof: 'fail' }, { host: 'local', preview: 'local' });
+    const run = await broken.go();
+    assert.ok(!broken.calls().some((c) => /^# T[23]:/m.test(c.prompt)));
+    assert.deepEqual([statuses(run).T2, statuses(run).T3], ['aside', 'aside']);
+    assert.match(broken.report(), /The main job does not work yet, so nothing was built on top of it\./);
+    assert.match(broken.report(), /M1 failed/);
+    assert.equal(fs.existsSync(path.join(broken.dir, '.ideamill/works')), false);
+  });
+
+  test('when later work breaks the main job for good, the last version that works is handed over, and retry carries on', async (t) => {
+    const s = await setup(t, { proofs: ['pass'], proof: 'fail' });
+    const run = await s.go();
+    const works = path.join(s.dir, '.ideamill/works');
+    assert.equal(run.verdict, 'Works, with parts missing');
+    assert.ok(fs.existsSync(path.join(works, 'src/app.js')));
+    assert.ok(!fs.existsSync(path.join(works, 'src/T2.js')) && !fs.existsSync(path.join(works, '.git')));
+    assert.ok(fs.existsSync(path.join(s.dir, 'src/T2.js')), 'the trunk is not rewritten');
+    const report = s.report();
+    assert.match(report, /^# Greeter: Works, with parts missing\n/);
+    assert.match(report, /## Removed from what you were given\n\n- Add T2\n- Add T3\n/);
+    assert.doesNotMatch(report.match(/## Built\n\n[^#]*/)[0], /Add T2/);
+    assert.equal(s.github().releases.length, 0);
+
+    // The stand-in lists the top of what it was given: the proved version has no T2 in src.
+    assert.equal(s.vercel().deploys.at(-1).what, 'product');
+    assert.deepEqual(s.vercel().deploys.at(-1).src.filter((f) => /^T[23]/.test(f)), []);
+    await publishRun(s.dir, { tools: s.tools });
+    assert.equal(s.vercel().deploys.at(-1).domain, true);
+    assert.deepEqual(s.vercel().deploys.at(-1).src.filter((f) => /^T[23]/.test(f)), []);
+
+    const before = s.calls().length;
+    s.scene({});
+    const again = await s.go({ options: { retry: true } });
+    assert.equal(again.verdict, 'Ready');
+    assert.ok(!s.calls().slice(before).some((c) => c.role === 'builder' && /^# T\d:/m.test(c.prompt)));
+    assert.ok(fs.existsSync(path.join(s.dir, 'src/T3.js')));
+    assert.equal(fs.existsSync(works), false);
+  });
+
+  test('the open command starts the copy, and handing over twice changes nothing', async (t) => {
+    const s = await setup(t, { proofs: ['pass'], proof: 'fail' }, { host: 'local', preview: 'local' });
+    await s.go();
+    const works = path.join(s.dir, '.ideamill/works');
+    assert.ok(s.report().includes(`cd "${works}" && npm install`));
+    const first = fs.readdirSync(works, { recursive: true }).sort();
+    const run = loadRun(s.dir);
+    await handOver(run);
+    await handOver(run);
+    assert.deepEqual(fs.readdirSync(works, { recursive: true }).sort(), first);
+  });
+
+  test('when the final version is proved there is no copy, and it is not proved twice', async (t) => {
     const s = await setup(t, {}, { host: 'local', preview: 'local' });
     const run = await s.go();
-    run.proof.tree = 'an earlier version';
-    saveRun(run);
-    await assert.rejects(publishRun(s.dir), /never proved/);
+    assert.equal(fs.existsSync(path.join(s.dir, '.ideamill/works')), false);
+    assert.equal(run.works, undefined);
+    assert.equal(execFileSync('git', ['branch', '--list', '*/works'], { cwd: s.dir, encoding: 'utf8' }), '');
+    // Once before the optional tickets, once after them, once after the docs: never the same version again.
+    assert.equal(s.calls().filter((c) => c.role === 'prover').length, 3);
   });
 
   test('when a run ends, nobody is left working', async (t) => {

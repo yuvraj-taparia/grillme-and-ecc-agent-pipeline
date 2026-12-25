@@ -58,6 +58,23 @@ describe('improve', { concurrency: 4 }, () => {
     assert.equal(s.git('tag'), '');
   });
 
+  test('if later work breaks the main job, a branch holds the proved version and yours is untouched', async (t) => {
+    const s = setup(t, { scene: { proofs: ['pass'], proof: 'fail' } });
+    write(s.dir, { 'src/app.js': '// half-finished\n', 'scratch.txt': 'mine' });
+    const [head, state] = [s.git('rev-parse', 'HEAD'), s.git('status', '--porcelain')];
+    const run = await s.go();
+    const works = run.branch.replace(/result$/, 'works');
+    assert.equal(run.verdict, 'Works, with parts missing');
+    assert.equal(s.git('rev-parse', works), run.proof.commit);
+    assert.match(s.git('ls-tree', '-r', '--name-only', works), /src\/T1\.js/);
+    assert.doesNotMatch(s.git('ls-tree', '-r', '--name-only', works), /src\/T2\.js/);
+    assert.match(s.git('ls-tree', '-r', '--name-only', run.branch), /src\/T2\.js/);
+    assert.ok(s.report().includes(`git merge ${works}\``));
+    assert.ok(!s.report().includes(`git merge ${run.branch}\``));
+    assert.match(s.report(), /## Removed from what you were given\n\n- Add T2\n/);
+    assert.deepEqual([s.git('rev-parse', 'HEAD'), s.git('branch', '--show-current'), s.git('status', '--porcelain')], [head, 'develop', state]);
+  });
+
   test('it can be done again: an old T1 in the history is not mistaken for the new one', async (t) => {
     const s = setup(t);
     const first = await s.go();

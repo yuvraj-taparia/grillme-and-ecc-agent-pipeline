@@ -5,8 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { createAgent } from './agent.js';
 import { findBrowser } from './browser.js';
 import { Budget } from './budget.js';
-import { buildAll } from './build.js';
+import { buildAll, setAside } from './build.js';
 import { buildMain, checkProduct } from './check.js';
+import { handOver } from './handover.js';
+import { proveMain } from './prove.js';
 import { createGit } from './git.js';
 import { askQuestions, settle, waitForAnswers } from './grill.js';
 import { createHost } from './host.js';
@@ -91,15 +93,13 @@ const gitFor =(run, { signal, worktrees } = {}) =>
   });
 
 /** Makes a finished product public. The command line asks the owner first. */
-export async function publishRun(dir) {
+export async function publishRun(dir, { tools = {} } = {}) {
   const unlock = lockRun(dir);
   const run = loadRun(dir);
-  const git = gitFor(run);
+  const git = gitFor(run, { worktrees: tools.worktrees });
   try {
-    if (run.proof && run.proof.tree !== (await git.trunkTree())) {
-      throw new Error(`The latest work was never proved to work, so nothing was published. Try: ideamill resume "${run.dir}" --retry`);
-    }
-    return await publish({ run, cwd: await buildMain({ run, git }, 'publish') });
+    const cwd = await buildMain({ run, git }, 'publish', run.proof?.commit);
+    return await publish({ run, cwd, bin: tools.vercel, env: ownerEnv(tools.env ?? process.env) });
   } finally {
     await git.forget('publish');
     unlock();
@@ -152,6 +152,9 @@ function tryAgain(run) {
   delete run.check;
   delete run.checks;
   delete run.unproved;
+  delete run.gaveUpOn;
+  delete run.mainProved; // the later work is proved again before anything more is built on it
+  delete run.works;
   run.repairs = 0;
 }
 
@@ -214,18 +217,28 @@ async function plan(ctx) {
   await host.openIssues(run.tickets);
 }
 
+/** The main job first, proved, and only then anything optional on top of it. */
 async function build(ctx) {
-  await buildAll(ctx);
-  const { mode, tickets } = ctx.run;
-  if (mode === 'improve') return;
-  const [first] = tickets;
-  if (first.status !== 'done') {
+  const { run } = ctx;
+  if (!run.mainProved) {
+    run.mainProved = await proveMain(ctx, { mainOnly: true });
+    saveRun(run);
+  }
+  const [first] = run.tickets;
+  if (run.mode !== 'improve' && first.status !== 'done') {
     throw new Error(`The first version of the product could not be built, so there is nothing to ship. Use "ideamill resume --retry" to try again.\n\n${first.reason}`);
   }
+  if (!run.mainProved) {
+    for (const t of run.tickets.filter((t) => !t.main && t.status === 'todo')) {
+      await setAside(ctx, t, 'The main job does not work yet, so nothing was built on top of it.');
+    }
+  }
+  await buildAll(ctx);
 }
 
 async function ship(ctx) {
   const { run, git, host, say } = ctx;
+  await handOver(run);
   if (run.mode === 'improve') return;
 
   say('Waiting for the automated checks.');
@@ -241,7 +254,7 @@ async function ship(ctx) {
   if (run.verdict === NOT_WORKING) return; // no link to something that was never seen to work
   if (run.options.preview !== 'vercel') return;
   try {
-    const cwd = await buildMain(ctx, 'preview');
+    const cwd = await buildMain(ctx, 'preview', run.proof?.commit); // never anything that was not proved
     const { url, access } = await deployPreview({ run, cwd, bin: ctx.tools.vercel, env: ctx.env, signal: ctx.signal });
     say(`Preview: ${url} (${access})`);
   } catch (e) {

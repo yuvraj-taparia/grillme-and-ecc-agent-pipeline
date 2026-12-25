@@ -75,8 +75,8 @@ async function writeDocs(ctx) {
 }
 
 /** The finished work, installed and built, in a folder of its own. */
-export async function buildMain({ run, git, signal }, name = TREE) {
-  const cwd = await git.addWorktree(name);
+export async function buildMain({ run, git, signal }, name = TREE, from) {
+  const cwd = await git.addWorktree(name, from);
   const { build } = run.locked;
   const problem = build ? (await runChecks(cwd, { build }, { signal }))[0] : await install(cwd, { signal });
   if (problem) throw new Error(`The finished product does not build. ${problem.detail}`);

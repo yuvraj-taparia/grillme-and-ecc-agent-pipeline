@@ -5,7 +5,8 @@ import { NOT_WORKING, READY } from './verdict.js';
 import { money } from './words.js';
 
 const section = (title, lines) => (lines.length ? `## ${title}\n\n${lines.join('\n')}` : null);
-const built = (run) => run.tickets.filter((t) => t.status === 'done' && t.kind !== 'docs');
+const removed = (run) => run.tickets.filter((t) => run.works?.removed?.includes(t.id));
+const built = (run) => run.tickets.filter((t) => t.status === 'done' && t.kind !== 'docs' && !removed(run).includes(t));
 const missing = (run) => run.tickets.filter((t) => t.status === 'aside');
 const firstLine = (text) => text.split('\n').filter(Boolean).slice(0, 3).join(' ');
 
@@ -29,17 +30,27 @@ export const releaseNotes = (run) =>
   [section('What it does', built(run).filter((t) => !t.severity).map((t) => `- ${t.title}`)), section('Known problems', problems(run))].filter(Boolean).join('\n\n');
 
 const problems = (run) => [
-  ...(run.unproved ? [`- The main job was not proved: ${run.unproved}`] : []),
+  ...(run.unproved ? [`- ${run.works ? 'The latest work broke the main job' : 'The main job was not proved'}: ${run.unproved}`] : []),
   ...(run.check?.skipped ? [`- The wider look by a customer was not done. ${oneLine(run.check.skipped).slice(0, 200)}`] : []),
   ...missing(run).map((t) => `- Not finished: ${t.title}`),
   ...(run.check?.open ?? []).map((b) => `- (${b.severity}) ${b.title}`),
   ...run.notes.map((n) => `- ${n}`),
 ];
 
+/** Runs the version in `folder` on this computer. */
+function openHere(run, folder) {
+  const build = run.mode !== 'improve' || run.locked.build ? 'npm run build && ' : '';
+  return `Open it on this computer: \`cd "${folder}" && npm install && ${build}PORT=4173 npm run preview\`, then http://localhost:4173`;
+}
+
+const noCopy = (run) => `The copy of the last version that works could not be made: ${oneLine(run.works.problem).slice(0, 200)}`;
+
 function whereToOpen(run) {
   const p = run.preview;
   if (p?.kind !== 'vercel') {
-    return [`Open it on this computer: \`cd "${run.dir}" && npm install && npm run build && PORT=4173 npm run preview\`, then http://localhost:4173`, ...(p?.problem ? ['', `There is no preview link: ${p.problem}`] : [])];
+    // Never the project folder when it holds later work that does not work.
+    const here = run.works && !run.works.dir ? noCopy(run) : openHere(run, run.works?.dir ?? run.dir);
+    return [here, ...(p?.problem ? ['', `There is no preview link: ${p.problem}`] : [])];
   }
   const access = {
     private: 'Only you can open it: a stranger is asked to sign in.',
@@ -49,17 +60,26 @@ function whereToOpen(run) {
   return [`Preview: ${p.url}`, access, '', `To make it public, run \`ideamill publish "${run.dir}"\`.`];
 }
 
-const howToTake = (run, works) => [
-  `The work is on the branch \`${run.branch}\`. Your own branch has not changed.`,
-  '',
-  `- Look at it: \`git diff ${run.from}...${run.branch}\``,
-  ...(works ? [`- Take it: \`git merge ${run.branch}\``] : []),
-  `- Throw it away: \`git branch -D ${run.branch}\``,
-];
+function howToTake(run, works) {
+  // The proved version, when the later work on the result branch does not work.
+  const take = run.works ? run.works.branch ?? run.works.commit : run.branch;
+  return [
+    run.works
+      ? `The last version that works is at \`${take}\`. The later work, which does not work, is on \`${run.branch}\`. Your own branch has not changed.`
+      : `The work is on the branch \`${run.branch}\`. Your own branch has not changed.`,
+    '',
+    `- Look at it: \`git diff ${run.from}...${take}\``,
+    ...(works ? [`- Take it: \`git merge ${take}\``] : []),
+    `- Throw it away: \`git branch -D ${run.works?.branch ? `${run.works.branch} ` : ''}${run.branch}\``,
+    ...(run.works?.dir && run.hasPage ? ['', openHere(run, run.works.dir)] : []),
+    ...(run.works?.problem ? ['', noCopy(run)] : []),
+  ];
+}
 
 function shortfall(run, state) {
   if (state === READY) return [];
   if (state === NOT_WORKING) return ['The main job has not been shown to work.'];
+  if (run.works) return ['The later work broke the main job, so you are being given the last version that works.'];
   if (run.checks === 'failed') return ['The automated checks on GitHub fail on the finished product.'];
   if (run.check && !run.check.passed && !run.check.skipped) return ['There are still serious problems, listed below.'];
   return ['The main job works, but not everything planned could be finished and checked.'];
@@ -95,6 +115,7 @@ export function writeReport(run, { paused } = {}) {
     paused ? null : open(),
     run.repo ? `Code: ${run.repo.url}${run.release ? `\nRelease: ${run.release}` : ''}` : `Code: ${run.dir}`,
     section('Built', built(run).map((t) => `- ${t.title}${t.pr ? ` (#${t.pr})` : ''}`)),
+    section('Removed from what you were given', removed(run).map((t) => `- ${oneLine(t.title)}`)),
     section('Not finished', missing(run).map((t) => `- **${t.title}**: ${firstLine(t.reason)}`)),
     section('Known problems', problems(run).filter((p) => !p.startsWith('- Not finished'))),
     section('Reviewers would also change', built(run).flatMap((t) => t.notes.filter((n) => n.startsWith('[medium]')).map((n) => `- ${t.title}: ${n.slice(9)}`))),
