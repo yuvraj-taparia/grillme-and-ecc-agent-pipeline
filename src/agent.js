@@ -28,6 +28,7 @@ export function createAgent({
   signal,
   env = agentEnv(),
   loadRole = readRole,
+  browser,
   retryDelays = [5_000, 45_000],
   timeoutMs = 45 * 60_000,
   onCall = () => {},
@@ -51,6 +52,7 @@ export function createAgent({
       '--tools', role.tools.join(','),
     ];
     if (role.allow.length) args.push('--allowedTools', ...role.allow);
+    if (role.deny.length) args.push('--disallowedTools', ...role.deny);
     if (role.mcp) args.push('--mcp-config', JSON.stringify(role.mcp));
 
     let out;
@@ -98,7 +100,7 @@ export function createAgent({
 
   return {
     async call(roleName, task, { cwd = run.dir, label = '' } = {}) {
-      const role = loadRole(roleName);
+      const role = loadRole(roleName, { browser });
       for (let tries = 0; ; tries += 1) {
         try {
           return await once(role, task, cwd, label);

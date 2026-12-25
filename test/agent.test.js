@@ -9,7 +9,7 @@ import { AgentFailed, AgentUnavailable, BudgetExhausted } from '../src/errors.js
 import { tmp, write, fake } from './helpers.js';
 
 const ROLE = {
-  name: 'builder', model: 'sonnet', tools: ['Read', 'Edit', 'Bash'], allow: ['Bash(npm *)'], mcp: null, capUsd: 2,
+  name: 'builder', model: 'sonnet', tools: ['Read', 'Edit', 'Bash'], allow: ['Bash(npm *)'], deny: ['Bash(gh *)'], mcp: null, capUsd: 2,
   system: 'You build.', schema: { type: 'object' },
 };
 
