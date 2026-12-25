@@ -287,8 +287,10 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
 });
   test('sessions left behind by a crash are stopped and paid for', async (t) => {
     const s = await setup(t, {}, { host: 'local', preview: 'local' });
-    const child = spawn('/bin/sh', ['-c', `sleep 60 # ${path.join(s.dir, '.ideamill/prompts/builder.md')}`], { detached: true, stdio: 'ignore' });
-    const bystander = spawn('/bin/sh', ['-c', 'sleep 60 # something else'], { detached: true, stdio: 'ignore' });
+    // Like a real session, the file is an argument. A shell may replace itself with its last command and lose it.
+    const wait = ['-e', 'setTimeout(() => {}, 60_000)'];
+    const child = spawn(process.execPath, [...wait, path.join(s.dir, '.ideamill/prompts/builder.md')], { detached: true, stdio: 'ignore' });
+    const bystander = spawn(process.execPath, [...wait, 'something else'], { detached: true, stdio: 'ignore' });
     t.after(() => { for (const c of [child, bystander]) try { process.kill(-c.pid, 'SIGKILL'); } catch { /* gone */ } });
     const run = loadRun(s.dir);
     run.holds = { 3: { cap: 5, pid: child.pid }, 4: { cap: 2, pid: bystander.pid } };
