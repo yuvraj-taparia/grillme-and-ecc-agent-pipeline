@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadRole, roleNames } from '../src/roles.js';
 import { here } from './helpers.js';
 
-const TEAM = ['builder', 'debugger', 'decider', 'interviewer', 'planner', 'prover', 'prover-cli', 'reviewer', 'scout', 'security', 'tester', 'user', 'writer'];
+const TEAM = ['architect', 'builder', 'debugger', 'decider', 'designer', 'interviewer', 'planner', 'prover', 'prover-cli', 'reviewer', 'scout', 'security', 'strategist', 'tester', 'user', 'writer'];
 const all = () => TEAM.map((n) => loadRole(n));
 
 test('the whole team is present and complete', () => {
@@ -45,7 +45,7 @@ test('agents that read the open web cannot run commands or read your files', () 
 });
 
 test('the ones who ask and plan can read an existing project, but not change or run it', () => {
-  for (const name of ['interviewer', 'planner']) assert.deepEqual(loadRole(name).tools, ['Read', 'Glob', 'Grep']);
+  for (const name of ['interviewer', 'strategist', 'architect', 'planner', 'designer']) assert.deepEqual(loadRole(name).tools, ['Read', 'Glob', 'Grep']);
 });
 
 test('the tester drives the browser it was given', () => {

@@ -15,6 +15,8 @@ product found a bug. Find the cause and fix that, not the symptom.
 3. For a bug in the product, write a test that fails because of it, then fix it.
 4. Run `typecheck`, `lint`, `test` and `build` before you finish.
 
+- The job may come with a fresh design for the fix. Start from it, but trust what you see:
+  if the cause is elsewhere, fix that and say so in `concerns`.
 - If the job lists earlier attempts, their theory was wrong. Start somewhere else.
 - For a collision, the files have `<<<<<<<` markers. Keep what both sides meant to do.
 - Never make a check pass by weakening it: no skipped or deleted tests, no loosened

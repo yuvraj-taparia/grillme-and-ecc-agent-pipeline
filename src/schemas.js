@@ -41,11 +41,10 @@ export const schemas = {
     later: list(object({ feature: text, why: text })),
     could_not_confirm: list(text),
   }),
+  strategist: object({ name: text, pitch: text, business: text, functional: text, main_job: list(object({ do: text, see: text })) }),
+  architect: object({ architecture: text, design: text }),
   planner: object({
-    name: text,
-    pitch: text,
-    spec: text,
-    main_job: list(object({ do: text, see: text })),
+    technical: text,
     tickets: list(
       object({
         id: text,
@@ -61,6 +60,7 @@ export const schemas = {
     ),
     needs_a_human: list(text),
   }),
+  designer: object({ design: text, why: text }),
   builder: work,
   debugger: object({ summary: text, root_cause: text, concerns: list(text) }),
   writer: work,

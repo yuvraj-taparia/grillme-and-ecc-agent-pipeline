@@ -15,7 +15,7 @@ export function expectedCost(tickets, ticket) {
   if (ticket.kind === 'docs') return cap('writer');
   const landed = built(tickets); // without the docs, which cost far less and would make everything look cheap
   if (landed.length) return landed.reduce((sum, t) => sum + t.cost, 0) / landed.length;
-  return cap('builder') + 2 * cap('reviewer') + (ticket.sensitive ? cap('security') : 0);
+  return cap('designer') + cap('builder') + 2 * cap('reviewer') + (ticket.sensitive ? cap('security') : 0);
 }
 
 /** A wider look is only started if both of its agents can have their full allowance. */

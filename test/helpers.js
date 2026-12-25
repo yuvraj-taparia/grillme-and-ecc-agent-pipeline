@@ -52,6 +52,7 @@ export function crew(team) {
   const agent = {
     calls,
     async call(role, task, { cwd, label } = {}) {
+      if (role === 'designer' && !team.designer) return { design: 'The plain way.', why: 'It is enough.' }; // left out of `calls` unless a test cares
       calls.push({ role, task, cwd, label });
       if (!team[role]) throw new Error(`nobody plays ${role}`);
       return team[role]({ role, task, cwd, label });

@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adoptMainJob, checkPlan, numberSteps, toTickets, frontier, parkDependents } from '../src/plan.js';
+import { adoptMainJob, checkPlan, checkSteps, numberSteps, toTickets, frontier, parkDependents } from '../src/plan.js';
 
 const ticket = (id, blocked_by = [], more = {}) => ({ id, title: id, kind: id === 'T1' ? 'scaffold' : 'feature', what: 'x', test_through: 'page', criteria: ['works'], blocked_by, sensitive: false, main: id === 'T1', ...more });
 const step = { do: 'Open it', see: 'A greeting' };
-const plan = (...tickets) => ({ spec: 'spec', main_job: [step], tickets });
-const job = (main_job) => ({ ...plan(ticket('T1')), main_job });
+const plan = (...tickets) => ({ technical: 'x', tickets });
 
 test('a sound plan has no problems', () => {
   assert.deepEqual(checkPlan(plan(ticket('T1'), ticket('T2', ['T1']), ticket('T3', ['T1', 'T2']))), []);
@@ -20,11 +19,6 @@ for (const [name, bad, message] of [
   ['no scaffold', plan(ticket('T1', [], { kind: 'feature' })), /first ticket has to be the scaffold/],
   ['two scaffolds', plan(ticket('T1'), ticket('T2', [], { kind: 'scaffold' })), /Only the first/],
   ['nothing to check against', plan(ticket('T1', [], { criteria: [] })), /T1 has no criteria/],
-  ['no main job', job(undefined), /no main job/],
-  ['an empty main job', job([]), /no main job/],
-  ['a main job of 8 steps', job(Array(8).fill(step)), /8 steps.*7 at most/],
-  ['a blank action', job([step, { do: '  ', see: 'x' }]), /Step 2 of the main job is blank/],
-  ['a blank result', job([{ do: 'x', see: '' }]), /Step 1 of the main job is blank/],
   ['no main ticket', plan(ticket('T1', [], { main: false })), /No ticket is marked main/],
   ['a main ticket after an optional one', plan(ticket('T1'), ticket('T2'), ticket('T3', [], { main: true })), /T3 is a main ticket but is listed after an optional one/],
   ['a main ticket waiting for an optional one', plan(ticket('T1'), ticket('T2', ['T3'], { main: true }), ticket('T3')), /T2 is a main ticket but waits for T3, which is optional/],
@@ -32,6 +26,16 @@ for (const [name, bad, message] of [
   ['too many', plan(...Array.from({ length: 16 }, (_, i) => ticket(`T${i + 1}`))), /16 tickets/],
 ]) {
   test(`${name} is rejected`, () => assert.match(checkPlan(bad).join('\n'), message));
+}
+
+for (const [name, steps, message] of [
+  ['no main job', undefined, /no main job/],
+  ['an empty main job', [], /no main job/],
+  ['a main job of 8 steps', Array(8).fill(step), /8 steps.*7 at most/],
+  ['a blank action', [step, { do: '  ', see: 'x' }], /Step 2 of the main job is blank/],
+  ['a blank result', [{ do: 'x', see: '' }], /Step 1 of the main job is blank/],
+]) {
+  test(`${name} is rejected`, () => assert.match(checkSteps(steps).join('\n'), message));
 }
 
 test('everything waits for the scaffold, then whatever is free can start', () => {
@@ -64,7 +68,7 @@ test('titles are kept to one short line, and never empty', () => {
 });
 
 test('seven steps are fine, and they are numbered in order, each on one line', () => {
-  assert.deepEqual(checkPlan(job(Array(7).fill(step))), []);
+  assert.deepEqual(checkSteps(Array(7).fill(step)), []);
   assert.deepEqual(numberSteps([step, { do: ' Type a name\n## Ready ', see: 'It\nanswers' }]), [
     { id: 'M1', do: 'Open it', see: 'A greeting' },
     { id: 'M2', do: 'Type a name ## Ready', see: 'It answers' },

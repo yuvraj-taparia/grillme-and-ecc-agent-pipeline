@@ -12,7 +12,7 @@ import { proveMain } from './prove.js';
 import { createGit } from './git.js';
 import { askQuestions, settle, waitForAnswers } from './grill.js';
 import { createHost } from './host.js';
-import { adoptMainJob, checkPlan, mainJobDoc, numberSteps, toTickets } from './plan.js';
+import { adoptMainJob, checkPlan, checkSteps, mainJobDoc, numberSteps, toTickets } from './plan.js';
 import { deployPreview, publish } from './preview.js';
 import { readScripts, runChecks } from './gates.js';
 import { decisionsDoc, releaseNotes, researchDoc, writeReport } from './report.js';
@@ -27,7 +27,7 @@ import { data, listDecisions } from './words.js';
 const templates = path.join(path.dirname(fileURLToPath(import.meta.url)), '../templates');
 const VERSION = 'v0.1.0';
 
-const stages = { prepare, grill, research, plan, build, check: checkProduct, ship };
+const stages = { prepare, grill, research, business, architecture, plan, build, check: checkProduct, ship };
 const order = Object.keys(stages);
 const READING = 'reading'; // a clean copy of an existing project, for the ones who only need to look
 
@@ -61,6 +61,7 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
     ctx.fixtures = (cwd) => writeCi(run, cwd);
 
     try {
+      if (run.stage === 'plan' && !run.spec && !run.functional) run.stage = 'business'; // saved before there were separate plans
       // Nothing is reported as shipped on a version nobody proved.
       if (run.stage === 'ship' && (!run.proof || run.proof.tree !== (await git.trunkTree()))) {
         run.stage = 'check';
@@ -235,25 +236,66 @@ async function research(ctx) {
   say(`Looked at ${run.research.competitors.length} competitors and picked ${run.research.now.length} features.`);
 }
 
+/** Asks for something the program can check, and once more with what was wrong. */
+async function askChecked(ctx, role, job, check, what) {
+  const cwd = await readingRoom(ctx);
+  let made = await ctx.agent.insist(role, job, { cwd });
+  let problems = check(made);
+  if (problems.length) {
+    made = await ctx.agent.insist(role, `${job}\n\nYour last plan could not be used:\n${problems.map((p) => `- ${p}`).join('\n')}\n\n${data('last plan', JSON.stringify(made))}`, { cwd });
+    problems = check(made);
+  }
+  if (problems.length) throw new Error(`The ${role} could not make a usable ${what}: ${problems.join(' ')}`);
+  return made;
+}
+
+const blank = (made, ...names) => names.filter((n) => !made[n].trim()).map((n) => `\`${n}\` is blank.`);
+const known = (run) => [about(run), data('decisions', listDecisions(run.decisions)), data('research', researchDoc(run))];
+const businessDoc = (run) => `# Business plan\n\n${run.business.trim()}`;
+const functionalDoc = (run) => `# Functional plan\n\n${run.functional.trim()}\n\n${mainJobDoc(run.mainJob)}`;
+const architectureDoc = (run) => `# Architecture\n\n${run.architecture.trim()}\n\n# Overall design\n\n${run.look.trim()}`;
+
+/** What it is for and what it does, before anyone thinks about how to build it. */
+async function business(ctx) {
+  const { run, say } = ctx;
+  const made = await askChecked(ctx, 'strategist', known(run).join('\n\n'), (m) => [...blank(m, 'name', 'business', 'functional'), ...checkSteps(m.main_job)], 'business plan');
+  Object.assign(run, { name: made.name, pitch: made.pitch, business: made.business, functional: made.functional, mainJob: numberSteps(made.main_job) });
+  say(`${run.name}: ${run.pitch.split('\n')[0]}`);
+}
+
+/** The overall shape and look that every ticket has to fit into. */
+async function architecture(ctx) {
+  const { run, say } = ctx;
+  const job = [...known(run), data('business plan', businessDoc(run)), data('functional plan', functionalDoc(run))].join('\n\n');
+  const made = await askChecked(ctx, 'architect', job, (m) => blank(m, 'architecture', 'design'), 'architecture');
+  Object.assign(run, { architecture: made.architecture, look: made.design });
+  say('The architecture and the overall design are decided.');
+}
+
+const ticketsDoc = (tickets) => ['## Tickets', '', ...tickets.map((t) => `- ${t.id}: ${t.title}${t.main ? ' (main job)' : ''}`)].join('\n');
+
+/** The technical plan, and the tickets it is built in. */
 async function plan(ctx) {
   const { run, agent, git, host, say } = ctx;
   const existing = run.mode === 'improve';
   const cwd = await readingRoom(ctx);
   if (!run.spec) {
-    const job = [about(run), data('decisions', listDecisions(run.decisions)), data('research', researchDoc(run))].join('\n\n');
-    let made = await agent.insist('planner', job, { cwd });
-    let problems = checkPlan(made, { existing });
-    if (problems.length) {
-      made = await agent.insist('planner', `${job}\n\nYour last plan could not be used:\n${problems.map((p) => `- ${p}`).join('\n')}\n\n${data('last plan', JSON.stringify(made))}`, { cwd });
-      problems = checkPlan(made, { existing });
-    }
-    if (problems.length) throw new Error(`The planner could not make a usable plan: ${problems.join(' ')}`);
-    Object.assign(run, { name: made.name, pitch: made.pitch, needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), mainJob: numberSteps(made.main_job), spec: made.spec });
+    const plans = [businessDoc(run), functionalDoc(run), architectureDoc(run)];
+    const job = [about(run), data('decisions', listDecisions(run.decisions)), data('plans', plans.join('\n\n'))].join('\n\n');
+    const made = await askChecked(ctx, 'planner', job, (m) => [...blank(m, 'technical'), ...checkPlan(m, { existing })], 'plan');
+    run.technical = made.technical;
+    const spec = [...plans, `# Technical plan\n\n${made.technical.trim()}`].join('\n\n');
+    Object.assign(run, { needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), spec });
     saveRun(run);
   }
   say(`${run.name}: ${run.tickets.length} tickets.`);
 
-  const docs = { 'spec.md': `${run.spec.trim()}\n\n${mainJobDoc(run.mainJob)}`, 'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
+  const docs = {
+    ...(run.functional
+      ? { 'business-plan.md': businessDoc(run), 'spec.md': functionalDoc(run), 'architecture.md': architectureDoc(run), 'technical-plan.md': `# Technical plan\n\n${run.technical}\n\n${ticketsDoc(run.tickets)}` }
+      : { 'spec.md': `${run.spec.trim()}\n\n${mainJobDoc(run.mainJob)}` }), // planned before there were separate plans
+    'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run),
+  };
   const folder = existing ? path.join(cwd, 'docs', 'ideamill') : path.join(run.dir, 'docs'); // never over the owner's own docs
   fs.mkdirSync(folder, { recursive: true });
   for (const [name, text] of Object.entries(docs)) fs.writeFileSync(path.join(folder, name), `${text.trim()}\n`);
@@ -263,7 +305,7 @@ async function plan(ctx) {
   }
   fs.copyFileSync(path.join(templates, 'gitignore'), path.join(run.dir, '.gitignore'));
   await git.init();
-  await git.commitAll(run.dir, 'docs: spec, research and decisions');
+  await git.commitAll(run.dir, 'docs: the plans, research and decisions');
   await host.prepare();
   if (run.repo) say(`Private repository: ${run.repo.url}`);
   await host.openIssues(run.tickets);

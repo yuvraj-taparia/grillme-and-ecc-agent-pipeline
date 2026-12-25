@@ -118,7 +118,9 @@ async function buildTicket(ctx, ticket, ahead) {
     while (ticket.attempts < MAX_ATTEMPTS && ticket.collisions < MAX_COLLISIONS) {
       const problem = await tryOnce();
       if (!problem) return finish(ctx, ticket);
-      ticket.history.push(problem);
+      ticket.history.push({ ...problem, design: ticket.design });
+      // Whatever went wrong, the next try starts from a new design. A collision is only two good pieces of work to join.
+      if (problem.kind !== 'collision') delete ticket.design;
       ticket[problem.kind === 'collision' ? 'collisions' : 'attempts'] += 1;
       saveRun(run);
       say(`${ticket.id} sent back (${problem.kind}): ${problem.detail.split('\n')[0].slice(0, 160)}`);
@@ -145,12 +147,27 @@ async function buildTicket(ctx, ticket, ahead) {
     return { cwd, label: ticket.id, ceiling: ceilingFor(ticket), onCost: (usd) => (ticket.cost = Math.round(((ticket.cost ?? 0) + usd) * 1e6) / 1e6) };
   }
 
+  /** Works out how, before anyone builds. Saved, so a stop does not pay for it twice. */
+  async function design() {
+    try {
+      const made = await agent.insist('designer', brief(run, ticket, { designing: true }), forTicket());
+      if (!made.design.trim()) return;
+      ticket.design = `${made.design.trim()}\n\nWhy: ${made.why.trim()}`;
+      saveRun(run);
+      say(`${ticket.id} ${ticket.history.length ? 'designed again' : 'designed'}: ${made.why.trim().split('\n')[0].slice(0, 160)}`);
+    } catch (e) {
+      if (!(e instanceof AgentFailed)) throw e;
+      say(`${ticket.id} goes ahead without a design: ${e.message.split('\n')[0]}`); // the plans and the ticket still say what to build
+    }
+  }
+
   /** One go at the ticket. Returns what went wrong, or null once it has landed. */
   async function tryOnce() {
     const last = ticket.history.at(-1);
     let report;
     const failed = (problem) => problem && { ...problem, said: [report.summary, report.root_cause && `Cause: ${report.root_cause}`, ...report.concerns.map((c) => `Concern: ${c}`)].filter(Boolean).join('\n').slice(0, 3000) };
     try {
+      if (!ticket.design && ticket.kind !== 'docs' && last?.kind !== 'collision') await design();
       report = await agent.call(whoFor(ticket, last), brief(run, ticket), forTicket());
     } catch (e) {
       if (!(e instanceof AgentFailed || e instanceof BudgetExhausted)) throw e;
@@ -259,7 +276,7 @@ function whoFor(ticket, last) {
 const ticketText = (t) =>
   [`# ${t.id}: ${t.title}`, t.what, `Test through: ${t.testThrough}`, `Criteria:\n${t.criteria.map((c) => `- ${c}`).join('\n')}`].join('\n\n');
 
-function brief(run, ticket) {
+function brief(run, ticket, { designing = false } = {}) {
   const leftOut = run.tickets.filter((t) => t.status === 'aside').map((t) => `- ${t.title}`);
   const built = run.tickets.filter((t) => t.status === 'done').map((t) => `- ${t.title}`);
   const parts = [
@@ -271,8 +288,9 @@ function brief(run, ticket) {
       : `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}`,
     `Your job:\n\n${ticketText(ticket)}`,
   ];
+  if (ticket.design) parts.push(`The design to follow:\n\n${data('design', ticket.design)}`);
   if (ticket.history.length) {
-    const tries = ticket.history.map((h, i) => `## Try ${i + 1}: ${h.kind}\n\n${h.detail}${h.said ? `\n\nWhat that try said:\n${h.said}` : ''}`);
+    const tries = ticket.history.map((h, i) => `## Try ${i + 1}: ${h.kind}\n\n${h.detail}${h.said ? `\n\nWhat that try said:\n${h.said}` : ''}${designing && h.design ? `\n\nThe design it followed, now thrown away:\n${h.design}` : ''}`);
     parts.push(`This was tried before. The work so far is in this folder. What went wrong, latest last:\n\n${data('earlier tries', tries.join('\n\n'))}`);
   }
   return parts.join('\n\n');

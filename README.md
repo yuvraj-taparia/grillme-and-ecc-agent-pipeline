@@ -14,8 +14,10 @@ ideamill make "a page that splits a restaurant bill between friends"
 |---|---|---|
 | Grill | Interviewer, decider | One round of questions. Skip any, or all, and it decides |
 | Research | Scout | What competitors do well and badly, and what version one needs |
-| Plan | Planner | A spec, split into GitHub issues |
-| Build | Builders, reviewers, debugger | One pull request per issue, tests first, several at once |
+| Business and functional plan | Strategist | Who it is for, why they would pick it, what it does, and the main job in steps |
+| Architecture and overall design | Architect | The parts, how data moves, the screens and the look |
+| Technical plan | Planner | Libraries, data, risks, and the work split into GitHub issues |
+| Design and develop, in a loop | Designer, builders, reviewers, debugger | For each issue: a design, then tests and code, then checks and reviews. If anything fails, that design is thrown away and it is designed again, then developed again |
 | Check | Prover, customer, security reviewer, writer | The main job performed in a real browser, bugs sent back to be fixed, the README, then the main job performed again |
 | Ship | No agents | Automated checks, a release if it is Ready, a private preview and a report |
 
@@ -35,7 +37,8 @@ Agents do the work, but a program runs them, and it does not take their word for
 - Skipped, removed or deleted tests, changed scripts and committed secrets are refused.
   Reviewers are told about any old test or check setting that was touched.
 - It counts visits to the product, so a tester cannot claim to have tried it.
-- After three failures it sets a ticket aside, carries on, and says so in the report.
+- Design and develop goes round at most three times for one issue. After that it sets the issue
+  aside, carries on, and says so in the report.
 - It stays within your spending limit. A quarter is kept back for finishing and checking, so when
   money runs short it leaves out the least valuable features and lists them. It saves after every
   step, so it can carry on later.
@@ -102,6 +105,7 @@ repository. Leave the goal out and it finds its own.
   Claude subscription it counts toward your usage instead of being billed. In real runs, a
   countdown page went from one sentence to Ready for $6.22, a bill-splitting page needed more
   than the $12 it was given, and seven upgrades to ideamill itself took $14.58.
+  Those were before every part got its own design, which adds to the cost.
 - **What agents can touch.** Each one gets only the tools its job needs, and is refused
   when it tries to write files outside its own folder, push, merge or deploy. Tokens in your
   environment are hidden, and tools are pointed away from saved GitHub and Vercel sign-ins.

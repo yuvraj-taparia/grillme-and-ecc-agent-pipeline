@@ -3,14 +3,20 @@ const MAX_STEPS = 7;
 
 export const oneLine = (text) => text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 
-/** What is wrong with the main job, and with the tickets said to deliver it. */
-function checkMainJob({ main_job: steps, tickets }, { existing }) {
+/** What is wrong with the main job. Empty means a stranger could follow it. */
+export function checkSteps(steps) {
   const problems = [];
   if (!steps?.length) problems.push('The plan has no main job. List 1 to 7 steps, each with what to do and what you then see.');
   else if (steps.length > MAX_STEPS) problems.push(`The main job has ${steps.length} steps. Use ${MAX_STEPS} at most.`);
   steps?.forEach((s, i) => {
     if (!oneLine(s.do ?? '') || !oneLine(s.see ?? '')) problems.push(`Step ${i + 1} of the main job is blank. Say both what to do and what you then see.`);
   });
+  return problems;
+}
+
+/** What is wrong with the tickets said to deliver the main job. */
+function checkMainTickets(tickets, { existing }) {
+  const problems = [];
   if (!tickets.some((t) => t.main)) problems.push('No ticket is marked main. Mark the tickets that deliver the main job.');
   if (!existing && !tickets[0].main) problems.push('The first ticket has to be a main ticket.');
   const optional = new Set(tickets.filter((t) => !t.main).map((t) => t.id));
@@ -27,7 +33,7 @@ function checkMainJob({ main_job: steps, tickets }, { existing }) {
 export function checkPlan(made, { existing = false } = {}) {
   const { tickets } = made;
   if (!tickets?.length) return ['The plan has no tickets.'];
-  const problems = checkMainJob(made, { existing });
+  const problems = checkMainTickets(tickets, { existing });
   const ids = new Set();
   for (const t of tickets) {
     if (!/^T\d{1,3}$/.test(t.id)) problems.push(`${t.id} is not a valid id. Use T1, T2 and so on.`);

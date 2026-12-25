@@ -10,7 +10,9 @@ uses: _contract, mattpocock-skills/tdd, mattpocock-skills/tests, mattpocock-skil
 Build one ticket, tests first, in the folder you are in. The places to test through are
 already agreed: they are in the ticket.
 
-1. Read the spec, the ticket and the code that is there. Follow its patterns.
+1. Read the plans, the ticket, its design and the code that is there. Follow the design and
+   the patterns in the code. If the design is wrong, do what the ticket and the plans say,
+   and explain in `concerns`.
 2. For each criterion: write a test, run it and watch it fail, then write just enough
    code to pass.
 3. Before you finish, run `typecheck`, `lint`, `test` and `build` and fix what they find.

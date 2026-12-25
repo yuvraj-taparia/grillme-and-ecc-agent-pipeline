@@ -41,10 +41,17 @@ async function play({ role, prompt, cwd }) {
       return { answers: [{ id: 'Q1', answer: 'Everyone', why: 'reach' }], further: [] };
     case 'scout':
       return { summary: 'Crowded', competitors: [{ name: 'Hi', url: 'https://example.com', does_well: 'a', weak_spot: 'b' }], now: [{ feature: 'greet', why: 'core' }], later: [], could_not_confirm: [] };
+    case 'strategist':
+      return { name: scene.name ?? 'Greeter', pitch: 'Says hello.', business: 'People want a greeting.', functional: 'It greets.', main_job: counted('strategies') < (scene.badSteps ?? 0) ? [] : main_job };
+    case 'architect':
+      return { architecture: 'One page.', design: 'Warm yellow.' };
+    case 'designer':
+      if (scene.noDesign) return { raw: JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 }), exit: 1 };
+      return { design: `Design ${counted('designs') + 1} for ${id}`, why: 'It is the plainest.' };
     case 'planner': {
-      if (scene.improve) return { name: 'Greeter', pitch: 'Says hello better.', spec: '# Greeter\n\nIt greets.', needs_a_human: [], main_job, tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
+      if (scene.improve) return { technical: 'Plain modules.', needs_a_human: [], tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
       const bad = counted('plans') < (scene.badPlans ?? 0);
-      return { name: scene.name ?? 'Greeter', pitch: 'Says hello.', spec: '# Greeter\n\nIt greets.', needs_a_human: ['Buy a domain'], main_job, tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
+      return { technical: 'Plain modules.', needs_a_human: ['Buy a domain'], tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
     }
     case 'builder':
     case 'debugger':
@@ -94,6 +101,8 @@ export default async (call) => {
   const price = scene.costs?.[call.role];
   if (price && scene.unfinished === call.role) return result({ subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: price });
   const answer = await play(call);
+  // Free unless asked, so the limits in the older tests still mean what they did.
+  if (['strategist', 'architect', 'designer'].includes(call.role) && !scene.fullPrice) return answer;
   if (price && answer?.raw === undefined) return result({ total_cost_usd: price, structured_output: answer });
   if (!scene.cost || answer?.raw !== undefined) return answer;
   return result({ total_cost_usd: scene.greedy?.includes(id) ? cap : Math.min(scene.cost, cap), structured_output: answer });

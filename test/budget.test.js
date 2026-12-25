@@ -48,8 +48,8 @@ test('what fits counts money already expected to be used', () => {
 
 test('a ticket is expected to cost what landed ones did, or else one try at the caps', () => {
   const todo = { id: 'T3', status: 'todo' };
-  assert.equal(expectedCost([todo], todo), 4.5);
-  assert.equal(expectedCost([todo], { ...todo, sensitive: true }), 5.5);
+  assert.equal(expectedCost([todo], todo), 5.25);
+  assert.equal(expectedCost([todo], { ...todo, sensitive: true }), 6.25);
   assert.equal(expectedCost([{ status: 'done', cost: 1 }, { status: 'done', cost: 2 }, { status: 'aside', cost: 9 }, todo], todo), 1.5);
 });
 
