@@ -101,7 +101,7 @@ async function perform({ run, git, agent, signal }) {
       const before = site?.visits();
       let answer;
       try {
-        answer = await agent.call(site ? 'prover' : 'prover-cli', job, { cwd, label: 'prove' });
+        answer = await agent.call(site ? 'prover' : 'prover-cli', job, { cwd, label: 'prove', ceiling: 'proof' });
       } catch (e) {
         if (!(e instanceof AgentFailed)) throw e;
         why = e.message;

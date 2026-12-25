@@ -55,7 +55,7 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
     const budget = new Budget({ limit: run.options.budget, spent: run.spend.total });
     const git = gitFor(run, { signal, worktrees: tools.worktrees });
     const agent = createAgent({ run, budget, signal, bin: tools.claude, model: run.options.model, env: agentEnv(env), browser: findBrowser(), retryDelays: tools.retryDelays, clock: tools.clock, say });
-    const ctx = { run, git, agent, say, tell, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
+    const ctx = { run, git, agent, budget, say, tell, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
     ctx.host = createHost(run.options.host, { run, git, signal, ghBin: tools.gh, env: ctx.env, retryMs: tools.retryMs });
     ctx.fixtures = (cwd) => writeCi(run, cwd);
 
@@ -171,7 +171,7 @@ async function prepare({ run, git, say, signal }) {
 /** Gives everything that was set aside a fresh set of tries. */
 function tryAgain(run) {
   for (const t of run.tickets) {
-    if (t.status === 'aside') Object.assign(t, { status: 'todo', attempts: 0, collisions: 0, reason: undefined });
+    if (t.status === 'aside') Object.assign(t, { status: 'todo', attempts: 0, collisions: 0, reason: undefined, dropped: undefined });
   }
   if (order.indexOf(run.stage) > order.indexOf('build') || run.stage === 'done') run.stage = 'build';
   delete run.check;

@@ -105,6 +105,21 @@ export function frontier(tickets) {
   return tickets.filter((t) => t.status === 'todo' && (t.main || !mainOpen) && t.blockedBy.every((b) => status.get(b) === 'done'));
 }
 
+/** List order, except that what a ticket needs is at least as valuable, so it comes first. Status does not change it. */
+export function byValue(tickets) {
+  const byId = new Map(tickets.map((t) => [t.id, t]));
+  const order = new Set();
+  const seen = new Set(); // a saved plan with a circle in it must not loop for ever
+  const place = (t) => {
+    if (seen.has(t.id)) return;
+    seen.add(t.id);
+    for (const b of t.blockedBy) if (byId.has(b)) place(byId.get(b));
+    order.add(t);
+  };
+  tickets.forEach(place);
+  return [...order];
+}
+
 /** Sets aside tickets that need something already set aside. Returns the ones it moved. */
 export function parkDependents(tickets) {
   const moved = [];
@@ -112,8 +127,10 @@ export function parkDependents(tickets) {
     const status = statusOf(tickets);
     const next = tickets.find((t) => t.status === 'todo' && t.blockedBy.some((b) => status.get(b) === 'aside'));
     if (!next) return moved;
+    const needs = next.blockedBy.filter((b) => status.get(b) === 'aside');
     next.status = 'aside';
-    next.reason = `It needs ${next.blockedBy.filter((b) => status.get(b) === 'aside').join(' and ')}, which was set aside.`;
+    next.reason = `It needs ${needs.join(' and ')}, which was set aside.`;
+    if (needs.every((b) => tickets.find((t) => t.id === b).dropped)) next.dropped = true; // money is the reason here too
     moved.push(next);
   }
 }

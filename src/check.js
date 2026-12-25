@@ -1,4 +1,6 @@
 import { buildAll } from './build.js';
+import { lookCost } from './budget.js';
+import { BudgetExhausted } from './errors.js';
 import { install, runChecks } from './gates.js';
 import { newTicket } from './plan.js';
 import { proveMain } from './prove.js';
@@ -10,6 +12,7 @@ import { data } from './words.js';
 const MAX_LOOKS = 4;
 const MAX_WITHOUT_PROGRESS = 2;
 const TREE = 'check';
+const NO_MONEY = 'There was not enough money left for it.';
 
 /** Proves the main job, takes a wider look, writes the docs, and proves it again. Nothing lands after that. */
 export async function checkProduct(ctx) {
@@ -27,12 +30,25 @@ async function lookAndFix(ctx) {
   const { run, say } = ctx;
   const serious = (bugs) => bugs.some((b) => b.severity === 'high') || run.tickets.some((t) => t.status === 'aside' && t.severity === 'high');
   delete run.check.skipped;
+  delete run.check.short;
+  let raised;
   for (let stuck = 0; ; ) {
     await buildAll(ctx); // also finishes fixes that were under way when a run was stopped
-    const { bugs, skipped } = await look(ctx);
+    const looked = canLook(ctx) ? await look(ctx) : null;
+    if (!looked) {
+      run.check.skipped = NO_MONEY;
+      run.check.short = true;
+      run.check.open = run.check.open.filter((_, i) => raised?.[i].status !== 'done');
+      run.check.passed = !serious(run.check.open);
+      saveRun(run);
+      say('The wider look was not done.');
+      return;
+    }
+    const { bugs, skipped, short } = looked;
     if (skipped) {
-      // The security review still happened, so what it found is still fixed.
+      // Whatever was found before the look fell short is still fixed.
       run.check.skipped = skipped;
+      if (short) run.check.short = true;
       const tickets = await raise(ctx, bugs);
       await buildAll(ctx);
       run.check.open = bugs.filter((_, i) => tickets[i].status !== 'done');
@@ -49,8 +65,15 @@ async function lookAndFix(ctx) {
     saveRun(run);
     say(bugs.length ? `Look ${run.check.looks.length}: ${bugs.length} thing(s) to fix` : `Look ${run.check.looks.length}: nothing to fix`);
     if (!bugs.length || stuck >= MAX_WITHOUT_PROGRESS || run.check.looks.length >= MAX_LOOKS) return;
-    await raise(ctx, bugs);
+    raised = await raise(ctx, bugs);
   }
+}
+
+const canLook = ({ run, budget }) => budget.fits(lookCost(run), 'finishing');
+
+function noMoney(e) {
+  if (e instanceof BudgetExhausted) return null;
+  throw e;
 }
 
 async function raise({ run, host }, bugs) {
@@ -99,23 +122,31 @@ async function look(ctx) {
   }
   try {
     const where = hasPage ? `The product is running at ${site.url}` : 'The project is in this folder, installed and built.';
-    const ask = () => agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), { cwd, label: 'check' });
+    const call = { cwd, label: 'check', ceiling: 'finishing' };
+    const ask = () => agent.insist(hasPage ? 'tester' : 'user',[where, spec, knownText].join('\n\n'), call);
+    // Each gives up alone when money runs out, so what the other one found is not thrown away.
     let [customer, security] = await together([
-      ask(),
-      agent.insist('security', `Review the whole product in this folder, not one change.\n\n${spec}`, { cwd, label: 'check' }),
+      ask().catch(noMoney),
+      agent.insist('security', `Review the whole product in this folder, not one change.\n\n${spec}`, call).catch(noMoney),
     ]);
+    let short = !customer || !security;
     const barelyTried = () => (hasPage ? !site.visits() : customer.opened && customer.tried.length < 3);
-    if (barelyTried()) customer = await ask();
-    const skipped = barelyTried() ? `The customer never opened the product or barely tried it. It said: ${customer.verdict}` : undefined;
-    if (!skipped) {
+    if (customer && barelyTried()) {
+      const again = await ask().catch(noMoney);
+      if (again) customer = again;
+      else short = true;
+    }
+    const tried = Boolean(customer) && !barelyTried();
+    const skipped = short ? NO_MONEY : tried ? undefined : `The customer never opened the product or barely tried it. It said: ${customer.verdict}`;
+    if (tried) {
       if (!customer.opened) customer.bugs.push({ title: 'The product does not open', severity: 'high', shows_in_a_test: false, steps: ['Open it'], expected: 'It opens', actual: customer.verdict });
       run.check.scores = customer.scores;
       run.check.tried = customer.tried;
     }
-    const bugs = [...(skipped ? [] : customer.bugs.map(fromCustomer)), ...security.findings.map(fromSecurity)];
+    const bugs = [...(tried ? customer.bugs.map(fromCustomer) : []), ...(security?.findings ?? []).map(fromSecurity)];
     const worthFixing = (b) => b.severity === 'high' || (b.severity === 'medium' && !b.sensitive);
     run.notes = bugs.filter((b) => !worthFixing(b)).map((b) => `(${b.severity}) ${b.title}`); // reported, never dropped
-    return { bugs: bugs.filter(worthFixing), skipped };
+    return { bugs: bugs.filter(worthFixing), skipped, short };
   } finally {
     await site?.stop();
     await git.forget(TREE);

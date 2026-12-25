@@ -43,12 +43,12 @@ export function createAgent({
     return error;
   };
 
-  const once = async (role, task, cwd, label) => {
+  const once = async (role, task, { cwd, label, ceiling, onCost }) => {
     let hold;
     for (;;) {
       if (signal?.aborted) throw new RunStopped();
       await waiter.join();
-      hold = await budget.reserve(role.capUsd);
+      hold = await budget.reserve(role.capUsd, ceiling);
       if (!waiter.waiting && !signal?.aborted) break;
       hold.settle(0); // no money is held while waiting
       if (signal?.aborted) throw new RunStopped();
@@ -96,6 +96,7 @@ export function createAgent({
       hold.settle(cost);
       delete run.holds[number];
       run.spend.total = budget.spent;
+      onCost?.(cost);
       saveRun(run);
       const record = {
         role: role.name, label, cwd, cost, seconds: Math.round((Date.now() - started) / 1000),
@@ -129,12 +130,13 @@ export function createAgent({
   };
 
   const agent = {
-    async call(roleName, task, { cwd = run.dir, label = '' } = {}) {
+    /** `ceiling` says how much of the limit this call may reach into. */
+    async call(roleName, task, { cwd = run.dir, label = '', ceiling = 'building', onCost } = {}) {
       const role = loadRole(roleName, { browser });
       let waited = false;
       for (let tries = 0; ; ) {
         try {
-          return await once(role, task, cwd, label);
+          return await once(role, task, { cwd, label, ceiling, onCost });
         } catch (e) {
           // Quick retries first. Once it has come to waiting, the waits set the pace.
           if (e.retry && tries < retryDelays.length && !(e.wait && (waited || waiter.waiting))) {

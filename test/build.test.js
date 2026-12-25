@@ -7,7 +7,7 @@ import { createGit } from '../src/git.js';
 import { createHost } from '../src/host.js';
 import { newTicket } from '../src/plan.js';
 import { createRun } from '../src/store.js';
-import { AgentFailed, AgentUnavailable, RunStopped } from '../src/errors.js';
+import { AgentFailed, AgentUnavailable, BudgetExhausted, RunStopped } from '../src/errors.js';
 import { PRODUCT, clean, crew, fake, tmp, write } from './helpers.js';
 
 const ticket = (id, more = {}) => newTicket({ id, title: `Add ${id}`, kind: 'feature', what: `do ${id}`, testThrough: 'function', criteria: [`${id} works`], ...more });
@@ -64,6 +64,32 @@ test('no optional ticket starts while a main one is unfinished, and then they st
   await s.build();
   assert.deepEqual(s.said.filter((m) => / started:/.test(m)).map((m) => m.split(' ')[0]), ['T2', 'T3', 'T4', 'T5', 'T6']);
   assert.deepEqual([unfinished.T4, unfinished.T5, unfinished.T6], [0, 0, 0]);
+});
+
+/** A builder that runs out of money on one ticket, a little after the others have had time to finish. */
+const runsOutOn = (id) => async (c) => {
+  if (c.label !== id) return good(c);
+  await new Promise((ok) => setTimeout(ok, 300));
+  throw new BudgetExhausted();
+};
+
+test('a feature is not built past a more valuable one that is still waiting and then runs out of money', async (t) => {
+  const s = await setup(t, [ticket('T2'), ticket('T3', { blockedBy: ['T2'] }), ticket('T4')], { builder: runsOutOn('T3') });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'aside', T4: 'aside' });
+  assert.equal(s.run.tickets[2].dropped, true);
+});
+
+test('a feature that waits for one listed after it keeps its place in the order of value', async (t) => {
+  const s = await setup(t, [ticket('T2', { blockedBy: ['T3'] }), ticket('T3'), ticket('T4')], { builder: runsOutOn('T2') });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'aside', T3: 'done', T4: 'aside' });
+});
+
+test('features that each wait for one listed later are all built', async (t) => {
+  const s = await setup(t, [ticket('T2', { blockedBy: ['T4'] }), ticket('T3', { blockedBy: ['T5'] }), ticket('T4'), ticket('T5')], {});
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'done', T4: 'done', T5: 'done' });
 });
 
 test('failed checks go to the debugger with the evidence', async (t) => {

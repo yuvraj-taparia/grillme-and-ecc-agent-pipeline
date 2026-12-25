@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { expectedCost, limitToFit, limitToLook } from './budget.js';
 import { oneLine } from './plan.js';
 import { paths } from './store.js';
 import { NOT_WORKING, READY } from './verdict.js';
@@ -96,7 +97,7 @@ function notThere(run, state, paused) {
   const lines = [
     ...(state === NOT_WORKING ? ['The main job has not been shown to work.'] : []),
     ...(run.unproved && state !== NOT_WORKING ? [run.works ? 'The latest work broke the main job.' : 'The main job was not proved.'] : []),
-    ...unfinished.map((t) => `Not finished: ${plain(t.title)}`),
+    ...unfinished.map((t) => `Not finished${t.dropped ? ', not enough money' : ''}: ${plain(t.title)}`),
     ...removed(run).map((t) => `Removed: ${plain(t.title)}`),
     ...(run.check?.open ?? []).filter((b) => b.severity === 'high').map((b) => `Serious problem: ${plain(b.title)}`),
     ...(run.checks === 'failed' ? ['The automated checks on GitHub failed.'] : []),
@@ -126,6 +127,15 @@ function nextStep(run, state, { paused, fix, outOfMoney }) {
       return ['Give it a higher limit and carry on:', '', ...ideamill(run, 'resume', `${retry} --budget ${limit}`)];
     }
     return [fix ? `First, ${fix}. Then carry on:` : 'Carry on:', '', ...ideamill(run, 'resume', retry)];
+  }
+  const dropped = run.tickets.filter((t) => t.dropped);
+  if (state !== READY && (dropped.length || run.check?.short)) {
+    const need = dropped.reduce((sum, t) => sum + expectedCost(run.tickets, t), 0);
+    const limit = Math.max(
+      dropped.length ? limitToFit({ spent: run.spend.total, need, limit: run.options.budget }) : 0,
+      run.check?.short ? limitToLook(run, need) : 0,
+    );
+    return ['Give it a higher limit to finish what was left out:', '', ...ideamill(run, 'resume', ` --retry --budget ${limit}`)];
   }
   if (state !== READY) return ['Have it try again what is missing:', '', ...ideamill(run, 'resume', ' --retry')];
   if (run.mode === 'improve') return ['Take the work into your project:', '', ...command(inProject(run, `merge ${toTake(run)}`))];

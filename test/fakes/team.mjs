@@ -84,7 +84,17 @@ async function play({ role, prompt, cwd }) {
 }
 
 export default async (call) => {
+  const id = call.prompt.match(/^# ([TBD]\d+):/m)?.[1];
+  const cap = Number(call.args[call.args.indexOf('--max-budget-usd') + 1]);
+  const result = (fields) => ({ raw: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, ...fields }) });
+  // A slow ticket and one that spends all it was allowed, to order parallel work.
+  if (scene.slowFor && scene.slowFor === id && call.role === 'builder') await new Promise((ok) => setTimeout(ok, 1500));
+  if (scene.runsOut && scene.runsOut === id && call.role === 'builder') return result({ subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: cap });
+  // A set price for one role, and one that pays it without finishing, to empty the purse mid-look.
+  const price = scene.costs?.[call.role];
+  if (price && scene.unfinished === call.role) return result({ subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: price });
   const answer = await play(call);
-  if (!scene.cost) return answer;
-  return { raw: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: scene.cost, structured_output: answer }) };
+  if (price && answer?.raw === undefined) return result({ total_cost_usd: price, structured_output: answer });
+  if (!scene.cost || answer?.raw !== undefined) return answer;
+  return result({ total_cost_usd: scene.greedy?.includes(id) ? cap : Math.min(scene.cost, cap), structured_output: answer });
 };

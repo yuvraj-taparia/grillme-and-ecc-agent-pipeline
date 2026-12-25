@@ -112,19 +112,103 @@ test('failing automated checks on GitHub stop the release', async (t) => {
   assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
 });
 
-test('running out of money pauses with a report, and a bigger limit carries on from there', async (t) => {
-  const s = await setup(t, { cost: 1 }, { budget: 9, host: 'local', preview: 'local' });
-  await assert.rejects(s.go(), /spending limit/);
-  const paused = loadRun(s.dir);
-  assert.ok(paused.spend.total <= 9);
-  assert.match(s.report(), /It stopped early: The spending limit/);
-  const before = s.calls().length;
-  const landed = paused.tickets.filter((x) => x.status === 'done').map((x) => x.id);
-  const run = await s.go({ options: { budget: 60 } });
+// Running out mid-build no longer pauses: a quarter is kept back, so the run finishes a smaller product.
+test('running out of money mid-build finishes a smaller product and says what was left out', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 8, host: 'local', preview: 'local' });
+  const run = await s.go();
   assert.equal(run.stage, 'done');
-  const after = s.calls().slice(before);
-  assert.ok(!after.some((c) => ['interviewer', 'decider', 'scout', 'planner'].includes(c.role)));
-  for (const id of landed) assert.ok(!after.some((c) => c.role === 'builder' && c.prompt.includes(`# ${id}:`)));
+  assert.equal(run.verdict, 'Works, with parts missing');
+  assert.equal(run.proof.steps.length, 2);
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'aside', D1: 'done' });
+  assert.equal(run.tickets[2].dropped, true);
+  assert.equal(run.tickets[0].cost, 1.5);
+  assert.ok(run.spend.total <= 8);
+  assert.match(s.report(), /## What is missing or was not checked\n\n[^#]*Not finished, not enough money: Add T3\n/);
+  assert.match(s.report(), /wider look by a customer was not done/);
+  assert.ok(!s.calls().some((c) => ['tester', 'security'].includes(c.role)));
+});
+
+test('the next-step command builds what was dropped, without redoing finished work', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 8, host: 'local', preview: 'local' });
+  await s.go();
+  const [, limit] = s.report().match(/^ideamill resume ".*" --retry --budget (\d+)$/m);
+  assert.ok(Number(limit) > 8);
+  const before = s.calls().length;
+  const run = await s.go({ options: { retry: true, budget: Number(limit) } });
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+  assert.ok(!run.tickets.some((x) => x.dropped));
+  const built = s.calls().slice(before).filter((c) => c.role === 'builder').map((c) => c.prompt.match(/^# (\w+):/m)[1]);
+  assert.deepEqual(built, ['T3']);
+});
+
+test('with too little for the wider look or the README, both are listed and the main job is still proved', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 5.2, host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(run.verdict, 'Works, with parts missing');
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'aside', T3: 'aside', D1: 'aside' });
+  assert.match(s.report(), /not enough money: Write the README\n/);
+  assert.match(s.report(), /wider look by a customer was not done/);
+  assert.ok(run.spend.total <= 5.2);
+});
+
+test('when only the wider look was unaffordable, the next step gives enough money for it', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 10, host: 'local', preview: 'local' });
+  const first = await s.go();
+  assert.deepEqual(statuses(first), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+  assert.equal(first.verdict, 'Works, with parts missing');
+  const [, limit] = s.report().match(/^ideamill resume ".*" --retry --budget (\d+)$/m);
+  assert.equal((await s.go({ options: { retry: true, budget: Number(limit) } })).verdict, 'Ready');
+});
+
+test('running out inside a ticket drops it and everything less valuable, not the run', async (t) => {
+  const s = await setup(t, { cost: 0.5, runsOut: 'T2' }, { budget: 8.5, host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'aside', T3: 'aside', D1: 'done' });
+  assert.deepEqual(run.tickets.map((x) => Boolean(x.dropped)), [false, true, true, false]);
+});
+
+test('when a barely tried product cannot be tried again for money, what security found is still listed', async (t) => {
+  const s = await setup(t, { lazyTester: true, security: ['high'], costs: { tester: 48.8 } }, { host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(s.calls().filter((c) => c.role === 'tester').length, 1);
+  assert.deepEqual(run.check.open.map((b) => b.title), ['security high']);
+  assert.equal(run.check.passed, false);
+  assert.match(s.report(), /security high/);
+  assert.match(s.report(), /wider look by a customer was not done\. There was not enough money/);
+});
+
+test('when one of the two in the wider look runs out, what the other found is still listed', async (t) => {
+  const s = await setup(t, { bugs: [['high']], costs: { security: 48 }, unfinished: 'security' }, { host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.deepEqual(run.check.open.map((b) => b.title), ['Bug high 0']);
+  assert.match(s.report(), /Bug high 0/);
+  assert.match(s.report(), /wider look by a customer was not done\. There was not enough money/);
+});
+
+test('features worked on together stay out of the last quarter, and none outlives a more valuable one', async (t) => {
+  const s = await setup(t, { cost: 0.5, greedy: ['T2', 'T3'], slowFor: 'T2' }, { budget: 16, host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'aside', T3: 'aside', D1: 'done' });
+  assert.ok(s.calls().some((c) => c.role === 'builder' && c.prompt.includes('# T3:')), 'T3 was worked on alongside');
+  const logs = paths(s.dir).log;
+  const spent = fs.readdirSync(logs).map((f) => JSON.parse(fs.readFileSync(path.join(logs, f), 'utf8')));
+  const ordinary = spent.filter((c) => !['prove', 'check', 'D1'].includes(c.label)).reduce((sum, c) => sum + c.cost, 0);
+  assert.ok(ordinary <= 12, `ordinary work used ${ordinary}`);
+  assert.ok(run.spend.total <= 16);
+});
+
+test('running out before the first version exists stops with a report, and a bigger limit carries on', async (t) => {
+  const s = await setup(t, { cost: 1 }, { budget: 5, host: 'local', preview: 'local' });
+  await assert.rejects(s.go(), /spending limit/);
+  assert.ok(loadRun(s.dir).spend.total <= 3.75, 'the last quarter is not for building');
+  assert.match(s.report(), /^# Greeter: Not working yet\n\nIt stopped early: The spending limit/);
+  const [, limit] = s.report().match(/^ideamill resume ".*" --budget (\d+)$/m);
+  const before = s.calls().length;
+  const run = await s.go({ options: { budget: Number(limit) } });
+  assert.equal(run.stage, 'done');
+  assert.ok(!s.calls().slice(before).some((c) => ['interviewer', 'decider', 'scout', 'planner'].includes(c.role)));
 });
 
 test('stopping mid-build saves everything, and carrying on lands each ticket once', async (t) => {

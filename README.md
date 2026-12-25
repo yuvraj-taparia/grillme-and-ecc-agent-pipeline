@@ -36,7 +36,9 @@ Agents do the work, but a program runs them, and it does not take their word for
   Reviewers are told about any old test or check setting that was touched.
 - It counts visits to the product, so a tester cannot claim to have tried it.
 - After three failures it sets a ticket aside, carries on, and says so in the report.
-- It stops at your spending limit, and saves after every step so it can carry on later.
+- It stays within your spending limit. A quarter is kept back for finishing and checking, so when
+  money runs short it leaves out the least valuable features and lists them. It saves after every
+  step, so it can carry on later.
 - If Claude is down or you reach a usage limit, it waits and carries on by itself, for at most
   24 hours in total. A sign-in or billing problem stops it at once and says what to do.
 - A notification appears on your computer when it finishes, stops on a problem or has questions
