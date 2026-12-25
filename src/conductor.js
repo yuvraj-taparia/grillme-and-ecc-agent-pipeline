@@ -17,6 +17,7 @@ import { deployPreview, publish } from './preview.js';
 import { readScripts, runChecks } from './gates.js';
 import { decisionsDoc, releaseNotes, researchDoc, writeReport } from './report.js';
 import { NOT_WORKING, READY, verdict } from './verdict.js';
+import { BudgetExhausted, RunStopped, WaitedTooLong } from './errors.js';
 import { clearLeftovers } from './leftovers.js';
 import { serve } from './serve.js';
 import { loadRun, lockRun, paths, saveRun } from './store.js';
@@ -41,6 +42,12 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
     const { retry, ...changes } = options;
     delete run.paused;
     delete run.verdict;
+    if (run.stage !== 'done') {
+      // All are about an earlier version of the work, and are made again at the end.
+      delete run.preview;
+      delete run.works;
+      delete run.releaseProblem;
+    }
     if (!run.mainJob && run.tickets.length) adoptMainJob(run);
     Object.assign(run.options, changes);
     if (retry) tryAgain(run);
@@ -63,9 +70,8 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
       }
     } catch (e) {
       run.paused = e.message;
-      await judge(run, gitFor(run)); // without the signal: after a stop it would refuse to run
-      saveRun(run);
-      writeReport(run, { paused: e.message });
+      await finishStopped(ctx, e);
+      writeReport(run, { paused: e.message, fix: e.fix, outOfMoney: e instanceof BudgetExhausted });
       if (!signal?.aborted) tell(`Stopped: ${e.message.split('\n')[0]}`); // whoever pressed stop already knows
       throw e;
     }
@@ -76,6 +82,25 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
     return run;
   } finally {
     unlock();
+  }
+}
+
+/**
+ * What can still be done for someone once a run has stopped, none of it needing an agent: the last
+ * version that works, and a preview of it if the run only stopped because it had waited long enough.
+ * The stage is kept, so resume carries on. A failure here must not hide why the run stopped.
+ */
+async function finishStopped(ctx, error) {
+  const { run, say } = ctx;
+  const git = gitFor(run); // without the signal: after a stop it would refuse to run
+  try {
+    await judge(run, git);
+    saveRun(run);
+    await handOver(run);
+    if (error instanceof WaitedTooLong && run.mode !== 'improve' && run.verdict !== NOT_WORKING) await preview({ ...ctx, git, signal: undefined });
+    saveRun(run);
+  } catch (e) {
+    say(`Could not finish off: ${e.message.split('\n')[0]}`);
   }
 }
 
@@ -242,16 +267,38 @@ async function ship(ctx) {
   if (run.mode === 'improve') return;
 
   say('Waiting for the automated checks.');
-  run.checks = await host.checks();
+  run.checks = await asked(ctx, () => host.checks(), () => 'unanswered');
   await judge(run, git);
+  delete run.releaseProblem;
   if (run.verdict === READY && !run.release) {
-    run.release = (await host.release(VERSION, releaseNotes(run))) ?? VERSION;
-    say(`Released ${VERSION}.`);
+    run.release = await asked(ctx, async () => (await host.release(VERSION, releaseNotes(run))) ?? VERSION, (e) => {
+      run.releaseProblem = e.message;
+    });
+    if (run.release) say(`Released ${VERSION}.`);
   }
   saveRun(run);
 
   run.preview = { kind: 'local' };
   if (run.verdict === NOT_WORKING) return; // no link to something that was never seen to work
+  await preview(ctx);
+}
+
+/** Asks GitHub for something the report can do without. Being stopped still stops. */
+async function asked({ signal, say }, ask, otherwise) {
+  try {
+    return await ask();
+  } catch (e) {
+    if (e.halt) throw e;
+    if (signal?.aborted) throw new RunStopped();
+    say(`GitHub did not do it: ${e.message.split('\n')[0]}`);
+    return otherwise(e);
+  }
+}
+
+/** A private link to the proved version, if one was chosen. */
+async function preview(ctx) {
+  const { run, git, say } = ctx;
+  run.preview = { kind: 'local' };
   if (run.options.preview !== 'vercel') return;
   try {
     const cwd = await buildMain(ctx, 'preview', run.proof?.commit); // never anything that was not proved

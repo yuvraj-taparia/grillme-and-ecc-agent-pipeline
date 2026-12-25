@@ -5,6 +5,7 @@ import { classify, createWaiter, INSTALL, realClock } from './waiting.js';
 import { AgentFailed, AgentUnavailable, BudgetExhausted, RunStopped } from './errors.js';
 import { loadRole as readRole } from './roles.js';
 import { paths, saveRun } from './store.js';
+import { quote } from './words.js';
 
 const parse = (text) => {
   try {
@@ -36,7 +37,8 @@ export function createAgent({
   const waiter = createWaiter({ run, save: () => saveRun(run), clock, signal, say });
   // The program cannot fix these, so it stops at once and says what will.
   const needsYou = (why, fix) => {
-    const error = new AgentUnavailable(`Claude is not available: ${why}\nTo fix it: ${fix}, then: \`ideamill resume "${run.dir}"\``);
+    const error = new AgentUnavailable(`Claude is not available: ${why}\nTo fix it: ${fix}, then: \`ideamill resume ${quote(run.dir)}\``);
+    error.fix = fix;
     waiter.abandon(error);
     return error;
   };

@@ -26,7 +26,11 @@ work, so do not build anything yourself.
    everything after 10 minutes, will be decided for them.
 6. When they reply, run `IDEAMILL answer "<folder>" Q1='…' Q2='…'` with only what they
    answered, in their words. Never answer for them.
-7. Say it can be left alone now, and that `/ideamill:status` shows how it is going.
+7. Say it can be left alone now, and that `/ideamill:status` shows how it is going. If
+   Claude is unavailable or a usage limit is reached, it waits, up to 24 hours in total, and
+   carries on by itself. The result is one plain page at the top of
+   `<folder>/.ideamill/report.md`: the verdict, how to open it, what is missing and the next
+   step. Lead with that page when you report back.
 
 Never run `publish`. It makes the product public, and only the user may do that, in their
 own terminal.

@@ -28,7 +28,10 @@ async function play({ role, prompt, cwd }) {
   const id = prompt.match(/^# ([TBD]\d+):/m)?.[1];
   const done = { summary: `Built ${id}`, concerns: [] };
   const failed = (result, status) => ({ raw: JSON.stringify({ type: 'result', is_error: true, api_error_status: status, result, total_cost_usd: 0 }), exit: 1 });
-  if (scene.limit) return failed(scene.limit);
+  // `limitFor` keeps the limit to one ticket's sessions, so it can strike after the main job was proved.
+  if (scene.limit && (!scene.limitFor || id === scene.limitFor)) return failed(scene.limit);
+  if (role === 'writer' && scene.writerFails) return { raw: JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 }), exit: 1 };
+  if (role === 'planner' && scene.signedOut) return failed('signed out', 401);
   if (role === 'builder' && id === 'T2' && scene.outage && counted('outage') < scene.outage) return failed('Overloaded', 529);
   if (['builder', 'debugger', 'writer'].includes(role) && scene.slow && id !== 'T1') await new Promise((ok) => setTimeout(ok, scene.slow));
   switch (role) {

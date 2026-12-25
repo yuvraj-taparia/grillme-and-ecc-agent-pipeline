@@ -405,6 +405,63 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     assert.equal(run.wait.used, 0);
   });
 
+  test('a writer that always fails leaves the page complete, with the verdict from the program', async (t) => {
+    const s = await setup(t, { writerFails: true }, { host: 'local', preview: 'local' });
+    const run = await s.go();
+    assert.equal(run.tickets.find((x) => x.id === 'D1').status, 'aside');
+    const report = s.report();
+    assert.ok(report.startsWith(`# Greeter: ${run.verdict}\n`));
+    for (const part of ['How to open it', 'What it does', 'What is missing or was not checked', 'What it cost', 'Next step']) assert.match(report, new RegExp(`\n## ${part}\n\n\\S`));
+    assert.match(report, /- Not finished: Write the README\n/);
+  });
+
+  test('when the wait runs out after the main job was proved, it is handed over and previewed with no more agents', async (t) => {
+    const s = await setup(t, { limit: "You've hit your weekly limit", limitFor: 'T2' });
+    await assert.rejects(s.go({ tools: { ...s.tools, clock: clockAt(Date.UTC(2026, 11, 25)) } }), /24 hours/);
+    const run = loadRun(s.dir);
+    assert.equal(run.stage, 'build');
+    assert.equal(run.verdict, 'Works, with parts missing');
+    const report = s.report();
+    assert.match(report, /^# Greeter: Works, with parts missing\n/);
+    assert.match(report, /## How to open it\n\nPreview: http:\/\/localhost:\d+/);
+    assert.ok(report.includes(`\`\`\`\nideamill resume "${s.dir}"\n\`\`\``));
+    assert.match(report, /Time spent waiting for Claude: 24 hours\./);
+    assert.ok(fs.existsSync(path.join(s.dir, '.ideamill/works/src/app.js')), 'T3 landed later, so there is a copy');
+    assert.equal(s.vercel().deploys.at(-1).what, 'product');
+    assert.ok(!s.calls().some((c) => ['tester', 'security', 'writer'].includes(c.role)));
+  });
+
+  test('other stops hand over the local copy and deploy nothing', async (t) => {
+    const s = await setup(t, { slow: 400 });
+    const stop = new AbortController();
+    await assert.rejects(s.go({ signal: stop.signal, say: (m) => m.startsWith('T2 started') && setTimeout(() => stop.abort(), 100) }), /Stopped/);
+    assert.equal(s.vercel().deploys.length, 0);
+    assert.match(s.report(), /^# Greeter: Works, with parts missing\n[^]*npm run preview/);
+  });
+
+  test('a sign-in problem shows the fix and then the command to resume', async (t) => {
+    const s = await setup(t, { signedOut: true }, { host: 'local', preview: 'local' });
+    await assert.rejects(s.go());
+    assert.ok(s.report().includes(`## Next step\n\nFirst, run \`claude\`, type \`/login\`. Then carry on:\n\n\`\`\`\nideamill resume "${s.dir}"\n\`\`\``));
+    assert.match(s.report(), /There is nothing to open yet/);
+  });
+
+  test('GitHub not answering about its checks, or failing to release, still ends with a report', async (t) => {
+    for (const [breaks, words, verdict] of [
+      [['run', 'list'], /did not answer, so this was not checked/, 'Works, with parts missing'],
+      [['release', 'create'], /release on GitHub could not be made/, 'Ready'],
+    ]) {
+      const s = await setup(t);
+      const gh = path.join(path.dirname(s.dir), 'gh.sh');
+      fs.writeFileSync(gh, `#!/bin/sh\nif [ "$1 $2" = "${breaks.join(' ')}" ]; then echo boom >&2; exit 1; fi\nexec "${fake('gh.js')}" "$@"\n`, { mode: 0o755 });
+      const run = await s.go({ tools: { ...s.tools, gh } });
+      assert.equal(run.stage, 'done');
+      assert.equal(run.verdict, verdict);
+      assert.equal(run.release, undefined);
+      assert.match(s.report(), words);
+    }
+  });
+
   test('a run that is paused remembers why', async (t) => {
     const s = await setup(t, { reviewOutage: true, slowReview: 1 }, { host: 'local', preview: 'local' });
     await assert.rejects(s.go());

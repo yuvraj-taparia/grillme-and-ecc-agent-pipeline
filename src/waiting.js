@@ -77,7 +77,7 @@ export function resetTime(message, now) {
 }
 
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const duration = (ms, round = Math.floor) => {
+export const duration = (ms, round = Math.floor) => {
   const minutes = round(ms / MINUTE);
   const [h, m] = [Math.floor(minutes / 60), minutes % 60];
   return h ? [count(h, 'hour'), m && count(m, 'minute')].filter(Boolean).join(' ') : count(m, 'minute');
