@@ -6,6 +6,6 @@
   "bin": { "ideamill": "bin/ideamill.js" },
   "engines": { "node": ">=20" },
   "scripts": { "test": "node --test test/*.test.js" },
-  "license": "MIT",
+  "license": "UNLICENSED",
   "private": true
 }

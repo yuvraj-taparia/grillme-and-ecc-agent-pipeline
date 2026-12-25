@@ -53,11 +53,11 @@ test('collisions are reported with the files left for someone to fix', async (t)
   await git.commitAll(one, 'left');
   await git.commitAll(two, 'right');
   await git.land('T1', 'left');
-  assert.deepEqual(await git.updateFromMain(two), { moved: true, conflicts: ['a.txt'] });
+  assert.deepEqual(await git.updateFromTrunk(two), { moved: true, conflicts: ['a.txt'] });
   assert.match(fs.readFileSync(path.join(two, 'a.txt'), 'utf8'), /<<<<<<<.*left/s);
   write(two, { 'a.txt': 'left right\n' });
   await git.commitAll(two, 'both');
-  assert.deepEqual(await git.updateFromMain(two), { moved: false, conflicts: [] });
+  assert.deepEqual(await git.updateFromTrunk(two), { moved: false, conflicts: [] });
   await git.land('T2', 'right');
   assert.equal(await git.hasLanded('T2'), true);
 });

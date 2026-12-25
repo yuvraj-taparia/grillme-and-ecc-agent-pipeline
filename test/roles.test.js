@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadRole, roleNames } from '../src/roles.js';
 import { here } from './helpers.js';
 
-const TEAM = ['builder', 'debugger', 'decider', 'interviewer', 'planner', 'reviewer', 'scout', 'security', 'tester', 'writer'];
+const TEAM = ['builder', 'debugger', 'decider', 'interviewer', 'planner', 'reviewer', 'scout', 'security', 'tester', 'user', 'writer'];
 const all = () => TEAM.map((n) => loadRole(n));
 
 test('the whole team is present and complete', () => {
@@ -42,6 +42,10 @@ test('nobody is given a way to commit, push, merge, deploy or publish', () => {
 test('agents that read the open web cannot run commands or read your files', () => {
   assert.deepEqual(loadRole('scout').tools.sort(), ['WebFetch', 'WebSearch']);
   assert.deepEqual(loadRole('tester', { browser: '/x/chrome' }).tools, []);
+});
+
+test('the ones who ask and plan can read an existing project, but not change or run it', () => {
+  for (const name of ['interviewer', 'planner']) assert.deepEqual(loadRole(name).tools, ['Read', 'Glob', 'Grep']);
 });
 
 test('the tester drives the browser it was given', () => {

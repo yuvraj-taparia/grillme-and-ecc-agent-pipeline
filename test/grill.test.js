@@ -49,7 +49,7 @@ test('your answers stay yours, and the decider only gets what is left', async ()
   const agent = crew({
     decider: () => ({ answers: [{ id: 'Q1', answer: 'Everyone!', why: 'overruled you' }, { id: 'Q2', answer: 'A month', why: 'handy' }], further: [{ question: 'Sign in?', answer: 'No', why: 'simpler' }] }),
   });
-  const decisions = await settle(agent, { idea: 'x', questions, answers: { Q1: 'My mum' } });
+  const decisions = await settle(agent, { about: 'x', questions, answers: { Q1: 'My mum' } });
   assert.deepEqual(decisions, [
     { question: 'Who is it for?', answer: 'My mum', by: 'you', why: '' },
     { question: 'Keep history?', answer: 'A month', by: 'machine', why: 'handy' },
@@ -59,7 +59,7 @@ test('your answers stay yours, and the decider only gets what is left', async ()
 
 test('a question the decider forgets falls back to the recommendation, and says so', async () => {
   const agent = crew({ decider: () => ({ answers: [], further: [] }) });
-  const [first] = await settle(agent, { idea: 'x', questions, answers: {} });
+  const [first] = await settle(agent, { about: 'x', questions, answers: {} });
   assert.equal(first.answer, 'Me');
   assert.match(first.why, /recommendation/);
 });

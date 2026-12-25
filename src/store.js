@@ -17,19 +17,24 @@ export const paths = (dir) => {
 
 const withDir = (run, dir) => Object.defineProperty(run, 'dir', { value: dir, enumerable: false });
 
-export function createRun(dir, idea, options) {
+/** `mode` is 'new' for a product started from nothing, or 'improve' for a project that already exists. */
+export function createRun(dir, idea, options, mode = 'new') {
   dir = path.resolve(dir);
+  if (mode === 'improve') putAwayFinishedRun(dir);
   if (fs.existsSync(paths(dir).state)) {
     throw new Error(`${dir} already has a run. Use "ideamill resume" to continue it.`);
   }
   fs.mkdirSync(paths(dir).log, { recursive: true });
+  const stamp = Date.now().toString(36);
   const run = withDir(
     {
       version: 1,
-      id: `${path.basename(dir)}-${Date.now().toString(36)}`,
+      id: `${path.basename(dir)}-${stamp}`,
+      mode,
       idea,
       options,
-      stage: 'grill',
+      branch: mode === 'improve' ? `ideamill/${stamp}` : 'main',
+      stage: mode === 'improve' ? 'prepare' : 'grill',
       spend: { total: 0, unconfirmed: 0 },
       calls: 0,
       tickets: [],
@@ -43,6 +48,16 @@ export function createRun(dir, idea, options) {
   return run;
 }
 
+function putAwayFinishedRun(dir) {
+  const { root, state } = paths(dir);
+  if (!fs.existsSync(state)) return;
+  const last = loadRun(dir);
+  if (last.stage !== 'done') return;
+  const shelf = path.join(root, 'past', last.id);
+  fs.mkdirSync(shelf, { recursive: true });
+  for (const name of fs.readdirSync(root)) if (name !== 'past') fs.renameSync(path.join(root, name), path.join(shelf, name));
+}
+
 export function loadRun(dir) {
   dir = path.resolve(dir);
   const file = paths(dir).state;
@@ -54,13 +69,15 @@ export function loadRun(dir) {
   }
 }
 
-/** Written to a temporary file first, so a crash never leaves half a state file. */
-export function saveRun(run) {
-  const file = paths(run.dir).state;
+/** Written to a temporary file first, so nobody ever reads half a file. */
+function writeWhole(file, value) {
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(run, null, 2));
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2));
   fs.renameSync(temp, file);
 }
+
+export const saveRun = (run) => writeWhole(paths(run.dir).state, run);
+export const saveAnswers = (dir, answers) => writeWhole(paths(dir).answers, answers);
 
 /** The process id of the conductor working on this folder, or null. */
 export function runningPid(dir) {

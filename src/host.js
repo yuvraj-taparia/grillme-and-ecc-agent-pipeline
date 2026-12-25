@@ -80,7 +80,7 @@ function githubHost({ run, git, signal, ghBin = 'gh', env = ownerEnv(), retryMs 
 
       let last;
       for (let tries = 0; tries < 6; tries += 1) {
-        last = await attempt(['pr', 'merge', String(ticket.pr), '--squash', '--subject', title, '--body', `${body}\n\nTicket: ${ticket.id}`]);
+        last = await attempt(['pr', 'merge', String(ticket.pr), '--squash', '--subject', title, '--body', `${body}\n\n${git.mark(ticket.id)}`]);
         await host.sync();
         if (await git.hasLanded(ticket.id)) return; // trust what is on main, not what the command said
         await sleep(retryMs);

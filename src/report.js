@@ -47,19 +47,27 @@ function whereToOpen(run) {
   return [`Preview: ${p.url}`, access, '', `To make it public, run \`ideamill publish "${run.dir}"\`.`];
 }
 
+const howToTake = (run) => [
+  `The work is on the branch \`${run.branch}\`. Your own branch has not changed.`,
+  '',
+  `- Look at it: \`git diff ${run.from}...${run.branch}\``,
+  `- Take it: \`git merge ${run.branch}\``,
+  `- Throw it away: \`git branch -D ${run.branch}\``,
+];
+
 export function writeReport(run, { paused } = {}) {
   const state = paused ? 'paused' : isReady(run) ? 'ready' : 'not ready yet';
   const why = paused
     ? [paused, '', `Carry on with \`ideamill resume "${run.dir}"\`.`]
     : isReady(run)
       ? []
-      : [run.checks === 'failed' ? 'The automated checks on GitHub fail on the finished product.' : 'There are still serious problems, listed below. No release was made.'];
+      : [run.checks === 'failed' ? 'The automated checks on GitHub fail on the finished product.' : 'There are still serious problems, listed below.'];
   const spent = `${money(run.spend.total)} of ${money(run.options.budget)}`;
   const text = [
     `# ${run.name ?? 'Your idea'}: ${state}`,
     run.pitch,
     why.join('\n'),
-    paused ? null : section('Open it', whereToOpen(run)),
+    paused ? null : run.mode === 'improve' ? section('Take it', howToTake(run)) : section('Open it', whereToOpen(run)),
     run.repo ? `Code: ${run.repo.url}${run.release ? `\nRelease: ${run.release}` : ''}` : `Code: ${run.dir}`,
     section('Built', built(run).map((t) => `- ${t.title}${t.pr ? ` (#${t.pr})` : ''}`)),
     section('Not finished', missing(run).map((t) => `- **${t.title}**: ${firstLine(t.reason)}`)),
@@ -71,7 +79,7 @@ export function writeReport(run, { paused } = {}) {
       ? section('How it was checked', [
           `- Used like a customer ${run.check.looks.length} time(s). Problems found each time: ${run.check.looks.join(', ')}.`,
           `- Scores out of 10: works ${run.check.scores.works}, design ${run.check.scores.design}, polish ${run.check.scores.polish}.`,
-          `- Automated checks on GitHub: ${run.checks ?? 'not run'}.`,
+          ...(run.checks ? [`- Automated checks on GitHub: ${run.checks}.`] : []),
         ])
       : null,
     section('Cost', [

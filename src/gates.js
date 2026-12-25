@@ -4,6 +4,8 @@ import { stripVTControlCharacters } from 'node:util';
 import { run as exec, safeEnv } from './proc.js';
 import { serve } from './serve.js';
 
+const OUR_CI = fs.readFileSync(new URL('../templates/ci.yml', import.meta.url), 'utf8');
+
 const CHECKS = ['typecheck', 'lint', 'test'];
 const SCRIPTS = [...CHECKS, 'build', 'preview'];
 
@@ -16,6 +18,8 @@ const SECRET =
 const SKIPS = /\b(it|test|describe|suite)(\.\w+)*\.(skip|only|todo|fixme|skipIf|fails)\b|\bx(it|test|describe)\s*\(/;
 const FAKE_SCRIPT = /^\s*(true|:|exit 0|echo\b[^&|;]*)\s*$|\|\|\s*(true|:|exit 0|echo)\b|;\s*(true|exit 0)\s*$|pass-?with-?no-?tests|allow-?no-?tests/i;
 
+const isOurs = (file) => fs.existsSync(file) && fs.readFileSync(file, 'utf8') === OUR_CI;
+
 const readPackage = (dir) => {
   try {
     return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
@@ -24,19 +28,38 @@ const readPackage = (dir) => {
   }
 };
 
-/** The five scripts the product is judged by. Kept after the first ticket so later ones cannot change them. */
+/** The scripts a project is judged by. Kept from the start, or from the first ticket, so nobody can change them later. */
 export const readScripts = (dir) => {
   const scripts = readPackage(dir)?.scripts ?? {};
-  return Object.fromEntries(SCRIPTS.map((name) => [name, scripts[name]]));
+  return Object.fromEntries(SCRIPTS.filter((name) => scripts[name]).map((name) => [name, scripts[name]]));
 };
 
 const tail = (r) => stripVTControlCharacters(`${r.stdout}\n${r.stderr}`).trim().slice(-6000) + (r.timedOut ? '\n(stopped: it ran for too long)' : '');
 
+const npmIn = (cwd, { signal, timeoutMs = 10 * 60_000 } = {}) => (...args) =>
+  exec('npm', args, { cwd, signal, timeoutMs, env: { ...safeEnv(), CI: '1', FORCE_COLOR: '0' } });
+
+/** Installs what a project needs. Returns what went wrong, or null. */
+export async function install(cwd, options) {
+  const locks = fs.existsSync(path.join(cwd, 'package-lock.json'));
+  const r = await npmIn(cwd, options)(...(locks ? ['ci'] : ['install', '--no-package-lock']), '--no-audit', '--no-fund');
+  return r.code === 0 ? null : { gate: 'packages install', detail: `Installing the packages failed:\n${tail(r)}` };
+}
+
+/** Installs a project and runs the scripts it is judged by. Returns what failed. */
+export async function runChecks(cwd, scripts, options) {
+  const npm = npmIn(cwd, options);
+  const problem = await install(cwd, options);
+  if (problem) return [problem];
+  const results = await Promise.all(CHECKS.filter((n) => scripts[n]).map(async (name) => [name, await npm('run', name)]));
+  if (scripts.build) results.push(['build', await npm('run', 'build')]);
+  return results.filter(([, r]) => r.code !== 0).map(([name, r]) => ({ gate: name, detail: `"npm run ${name}" failed:\n${tail(r)}` }));
+}
+
 /** Decides, without asking any agent, whether a ticket's work may go in. */
-export async function runGates({ git, cwd, ticket, locked, signal, timeoutMs = 10 * 60_000 }) {
+export async function runGates({ git, cwd, ticket, locked, signal }) {
   const failures = [];
   const fail = (gate, detail) => failures.push({ gate, detail });
-  const npm = (...args) => exec('npm', args, { cwd, signal, timeoutMs, env: { ...safeEnv(), CI: '1', FORCE_COLOR: '0' } });
 
   const changes = await git.changes(cwd);
   const kept = changes.filter((c) => c.status !== 'D').map((c) => c.file);
@@ -49,7 +72,7 @@ export async function runGates({ git, cwd, ticket, locked, signal, timeoutMs = 1
   }
   const envFiles = kept.filter((f) => IS_ENV_FILE.test(f));
   if (envFiles.length) fail('no secrets', `These files must not be committed: ${envFiles.join(', ')}`);
-  const automation = changes.map((c) => c.file).filter((f) => f.startsWith('.github/') && f !== '.github/workflows/ci.yml');
+  const automation = changes.map((c) => c.file).filter((f) => f.startsWith('.github/') && !isOurs(path.join(cwd, f)));
   if (automation.length) fail('no other automation', `Only the program sets up GitHub automation. Remove: ${automation.join(', ')}`);
   const added = await git.addedLines(cwd, kept);
   if (added.some((l) => SECRET.test(l))) fail('no secrets', 'A private key or access token was added. Remove it.');
@@ -65,26 +88,24 @@ export async function runGates({ git, cwd, ticket, locked, signal, timeoutMs = 1
 
   // 2. The scripts it is judged by.
   const scripts = readScripts(cwd);
-  const missing = SCRIPTS.filter((name) => !scripts[name]);
+  const wanted = locked ? Object.keys(locked) : SCRIPTS;
+  const missing = wanted.filter((name) => !scripts[name]);
   if (missing.length) {
     fail('has every script', `package.json is missing these scripts: ${missing.join(', ')}`);
     return { ok: false, failures };
   }
-  const fakes = SCRIPTS.filter((name) => FAKE_SCRIPT.test(scripts[name]));
+  const fakes = wanted.filter((name) => FAKE_SCRIPT.test(scripts[name]));
   if (fakes.length) fail('scripts are real', `These scripts pass whatever happens: ${fakes.map((n) => `${n}: ${scripts[n]}`).join('; ')}`);
-  const changed = locked ? SCRIPTS.filter((name) => scripts[name] !== locked[name]) : [];
+  const changed = locked ? wanted.filter((name) => scripts[name] !== locked[name]) : [];
   if (changed.length) fail('scripts are locked', `Put these back: ${changed.map((n) => `"${n}": "${locked[n]}"`).join(', ')}`);
 
   // 3. Install and run them.
-  const install = await npm('ci', '--no-audit', '--no-fund');
-  if (install.code !== 0) {
-    fail('packages install', `"npm ci" failed:\n${tail(install)}`);
+  const broken = await runChecks(cwd, scripts, { signal });
+  failures.push(...broken);
+  if (broken[0]?.gate === 'packages install') {
     await git.tidy(cwd);
     return { ok: false, failures };
   }
-  const results = await Promise.all(CHECKS.map(async (name) => [name, await npm('run', name)]));
-  results.push(['build', await npm('run', 'build')]);
-  for (const [name, r] of results) if (r.code !== 0) fail(name, `"npm run ${name}" failed:\n${tail(r)}`);
 
   // 4. The first ticket has to give us an app that opens.
   if (ticket.kind === 'scaffold' && !failures.length) {
@@ -95,12 +116,12 @@ export async function runGates({ git, cwd, ticket, locked, signal, timeoutMs = 1
   // 5. Take the change away and keep its tests. If they still pass, they prove nothing.
   if (['feature', 'bug'].includes(ticket.kind) && !failures.length) {
     const product = changes.filter((c) => !IS_TEST.test(c.file) && !IS_TEST_HELP.test(c.file) && !IS_CONFIG.test(c.file));
-    const base = (await git.run(['merge-base', 'main', 'HEAD'], { cwd })).trim();
+    const base = (await git.run(['merge-base', git.trunk, 'HEAD'], { cwd })).trim();
     for (const { status, file } of product) {
       if (status === 'A') fs.rmSync(path.join(cwd, file), { force: true });
       else await git.run(['checkout', '-q', base, '--', file], { cwd });
     }
-    const without = await npm('run', 'test');
+    const without = await npmIn(cwd, { signal })('run', 'test');
     await git.tidy(cwd);
     if (without.code === 0) {
       fail('tests prove the change', 'The tests still pass with your change taken out, so they do not test it. Write one that fails without it.');

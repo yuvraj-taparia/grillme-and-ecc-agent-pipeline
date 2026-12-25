@@ -1,7 +1,7 @@
 import { AgentUnavailable } from './errors.js';
 import { buildAll } from './build.js';
+import { install, runChecks } from './gates.js';
 import { newTicket } from './plan.js';
-import { run as exec, safeEnv } from './proc.js';
 import { serve } from './serve.js';
 import { saveRun } from './store.js';
 import { data } from './words.js';
@@ -35,13 +35,12 @@ export async function checkProduct(ctx) {
   }
 }
 
-/** The product as it is on main, installed and built, in a folder of its own. */
-export async function buildMain({ git, signal }, name = TREE) {
+/** The finished work, installed and built, in a folder of its own. */
+export async function buildMain({ run, git, signal }, name = TREE) {
   const cwd = await git.addWorktree(name);
-  for (const args of [['ci', '--no-audit', '--no-fund'], ['run', 'build']]) {
-    const r = await exec('npm', args, { cwd, signal, env: { ...safeEnv(), CI: '1' } });
-    if (r.code !== 0) throw new Error(`"npm ${args.join(' ')}" failed on the finished product:\n${(r.stdout + r.stderr).slice(-4000)}`);
-  }
+  const { build } = run.locked;
+  const problem = build ? (await runChecks(cwd, { build }, { signal }))[0] : await install(cwd, { signal });
+  if (problem) throw new Error(`The finished product does not build. ${problem.detail}`);
   return cwd;
 }
 
@@ -49,22 +48,22 @@ async function look(ctx) {
   const { run, agent, git, signal } = ctx;
   const cwd = await buildMain(ctx);
   const known = run.tickets.filter((t) => t.severity && t.status === 'aside').map((t) => `- ${t.title}`);
+  const spec = data('spec', run.spec);
+  const knownText = known.length ? `Known, so do not report these again:\n${known.join('\n')}` : '';
+  const hasPage = Boolean(run.locked.preview);
   let site;
-  try {
+  if (hasPage) try {
     site = await serve({ cwd, signal });
   } catch (e) {
     return [{ title: 'The product does not start', kind: 'fix', severity: 'high', what: e.message, testThrough: '`npm run preview`', criteria: ['It opens with `npm run preview`'] }];
   }
   try {
+    const where = hasPage ? `The product is running at ${site.url}` : 'The project is in this folder, installed and built.';
     const [customer, security] = await Promise.all([
-      agent.insist(
-        'tester',
-        [`The product is running at ${site.url}`, data('spec', run.spec), known.length ? `Known, so do not report these again:\n${known.join('\n')}` : ''].join('\n\n'),
-        { cwd, label: 'check' },
-      ),
-      agent.insist('security', `Review the whole product in this folder, not one change.\n\n${data('spec', run.spec)}`, { cwd, label: 'check' }),
+      agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), { cwd, label: 'check' }),
+      agent.insist('security', `Review the whole product in this folder, not one change.\n\n${spec}`, { cwd, label: 'check' }),
     ]);
-    if (!site.visits()) throw new AgentUnavailable(`The tester never opened the product, so nothing was checked. It said: ${customer.verdict}`);
+    if (hasPage ? !site.visits() : customer.opened && customer.tried.length < 3) throw new AgentUnavailable(`The tester never opened the product or barely tried it, so nothing was checked. It said: ${customer.verdict}`);
     if (!customer.opened) customer.bugs.push({ title: 'The product does not open', severity: 'high', shows_in_a_test: false, steps: ['Open it'], expected: 'It opens', actual: customer.verdict });
     run.check.scores = customer.scores;
     run.check.tried = customer.tried;
@@ -73,7 +72,7 @@ async function look(ctx) {
     run.notes = bugs.filter((b) => !worthFixing(b)).map((b) => `(${b.severity}) ${b.title}`); // reported, never dropped
     return bugs.filter(worthFixing);
   } finally {
-    await site.stop();
+    await site?.stop();
     await git.removeWorktree(TREE);
   }
 }

@@ -1,7 +1,7 @@
 const MAX_TICKETS = 15;
 
 /** Everything wrong with a plan, in words the planner can act on. Empty means it can be built. */
-export function checkPlan({ tickets }) {
+export function checkPlan({ tickets }, { existing = false } = {}) {
   if (!tickets?.length) return ['The plan has no tickets.'];
   const problems = [];
   const ids = new Set();
@@ -12,9 +12,13 @@ export function checkPlan({ tickets }) {
     if (!t.criteria.length) problems.push(`${t.id} has no criteria to check it against.`);
   }
   if (tickets.length > MAX_TICKETS) problems.push(`${tickets.length} tickets is too many. Use ${MAX_TICKETS} at most.`);
-  if (tickets[0].kind !== 'scaffold') problems.push('The first ticket has to be the scaffold.');
-  if (tickets[0].blocked_by.length) problems.push('The first ticket cannot wait for anything.');
-  if (tickets.slice(1).some((t) => t.kind === 'scaffold')) problems.push('Only the first ticket can be a scaffold.');
+  if (existing) {
+    if (tickets.some((t) => t.kind === 'scaffold')) problems.push('The project already exists, so no ticket can be a scaffold.');
+  } else {
+    if (tickets[0].kind !== 'scaffold') problems.push('The first ticket has to be the scaffold.');
+    if (tickets[0].blocked_by.length) problems.push('The first ticket cannot wait for anything.');
+    if (tickets.slice(1).some((t) => t.kind === 'scaffold')) problems.push('Only the first ticket can be a scaffold.');
+  }
   for (const t of tickets) {
     for (const b of t.blocked_by) if (!ids.has(b)) problems.push(`${t.id} waits for ${b}, which does not exist.`);
   }
@@ -33,7 +37,7 @@ export function checkPlan({ tickets }) {
 
 export const newTicket = (fields) => ({ blockedBy: [], sensitive: false, status: 'todo', attempts: 0, collisions: 0, history: [], notes: [], ...fields });
 
-export const toTickets = ({ tickets }) =>
+export const toTickets = ({ tickets }, { existing = false } = {}) =>
   tickets.map((t, i) =>
     newTicket({
       id: t.id,
@@ -42,7 +46,7 @@ export const toTickets = ({ tickets }) =>
       what: t.what,
       testThrough: t.test_through,
       criteria: t.criteria,
-      blockedBy: i && !t.blocked_by.length ? [tickets[0].id] : t.blocked_by,
+      blockedBy: i && !existing && !t.blocked_by.length ? [tickets[0].id] : t.blocked_by,
       sensitive: t.sensitive,
     }),
   );

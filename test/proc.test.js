@@ -15,7 +15,7 @@ test('product code never sees tokens or logged-in database addresses', () => {
 
 test('agents keep their own Claude sign-in but no GitHub or Vercel tokens', () => {
   const env = agentEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'd', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDECODE: '1', GH_TOKEN: 'a', VERCEL_TOKEN: 'b' });
-  assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'PATH']);
+  assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'IDEAMILL_INSIDE', 'PATH']);
 });
 
 test('returns output and exit code, and passes stdin through', async () => {

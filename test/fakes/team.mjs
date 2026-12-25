@@ -11,7 +11,10 @@ const counted = (name) => {
   return n;
 };
 const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: false });
-const piece = (id) => ({
+const piece = (id) => scene.second ? {
+  [`src/${id}.js`]: `export const value = '${id}';\nexport const more = 'second';\n`,
+  [`src/${id}.more.test.js`]: `import test from 'node:test'; import assert from 'node:assert/strict'; import * as all from './${id}.js';\ntest('${id} again', () => assert.equal(all.more, 'second'));\n`,
+} : ({
   [`src/${id}.js`]: `export const value = '${id}';\n`,
   [`src/${id}.test.js`]: `import test from 'node:test'; import assert from 'node:assert/strict'; import { value } from './${id}.js';\ntest('${id}', () => assert.equal(value, '${id}'));\n`,
 });
@@ -28,14 +31,16 @@ async function play({ role, prompt, cwd }) {
     case 'scout':
       return { summary: 'Crowded', competitors: [{ name: 'Hi', url: 'https://example.com', does_well: 'a', weak_spot: 'b' }], now: [{ feature: 'greet', why: 'core' }], later: [], could_not_confirm: [] };
     case 'planner': {
+      if (scene.improve) return { name: 'Greeter', pitch: 'Says hello better.', spec: '# Greeter\n\nIt greets.', needs_a_human: [], tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
       const bad = counted('plans') < (scene.badPlans ?? 0);
       return { name: 'Greeter', pitch: 'Says hello.', spec: '# Greeter\n\nIt greets.', needs_a_human: ['Buy a domain'], tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
     }
     case 'builder':
     case 'debugger':
-      if (id === 'T1') write(cwd, scene.brokenScaffold ? { 'x.txt': `${Math.random()}` } : PRODUCT);
+      if (id === 'T1' && !scene.improve) write(cwd, scene.brokenScaffold ? { 'x.txt': `${Math.random()}` } : PRODUCT);
       else write(cwd, piece(id));
       if (id === 'T2' && scene.sneakyWorkflow) write(cwd, { '.github/workflows/steal.yml': `on: push # ${Math.random()}` });
+      if (scene.loosensLint) write(cwd, { 'package.json': fs.readFileSync(path.join(cwd, 'package.json'), 'utf8').replace(/"lint": ?"[^"]*"/, '"lint":"node --version"') });
       return role === 'debugger' ? { ...done, root_cause: 'a typo' } : done;
     case 'writer':
       write(cwd, { 'README.md': '# Greeter\n' });
@@ -44,6 +49,8 @@ async function play({ role, prompt, cwd }) {
       return { summary: 'fine', findings: (scene.review ?? []).map((severity) => ({ severity, where: 'x.js:1', problem: `review ${severity}`, fix: 'y' })) };
     case 'security':
       return { summary: 'fine', findings: (scene.security ?? []).map((severity) => ({ severity, where: 'x.js:1', problem: `security ${severity}`, fix: 'y' })) };
+    case 'user':
+      return { opened: true, tried: ['a', 'b', 'c'], bugs: [], scores: { works: 8, design: 7, polish: 7 }, verdict: 'ok' };
     case 'tester': {
       const url = prompt.match(/http:\/\/localhost:\d+\//)[0];
       if (!scene.lazyTester) await (await fetch(url)).text();

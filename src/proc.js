@@ -21,10 +21,11 @@ export const safeEnv = (env = process.env) => pick(env, isSafe);
 export function agentEnv(env = process.env) {
   const cloud =
     (env.CLAUDE_CODE_USE_BEDROCK && /^AWS_/) || (env.CLAUDE_CODE_USE_VERTEX && /^(GOOGLE_|GCLOUD_|CLOUD_ML_)/) || null;
-  return pick(env, (k, v) => {
+  const kept = pick(env, (k, v) => {
     if (k === 'CLAUDECODE') return false; // set inside Claude Code; would make a nested call refuse to start
     return /^(ANTHROPIC|CLAUDE)_/.test(k) || cloud?.test(k) || isSafe(k, v);
   });
+  return { ...kept, IDEAMILL_INSIDE: '1' }; // so an agent working on ideamill cannot start a run of its own
 }
 
 /** Environment for commands that act as the owner, such as pushing to GitHub. Never used for agents or their code. */

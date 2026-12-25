@@ -5,6 +5,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
+if (args.includes('--help')) {
+  console.log('--restricted --json-schema --max-budget-usd --permission-prompts');
+  process.exit(0);
+}
 const value = (flag) => args[args.indexOf(flag) + 1];
 const role = path.basename(value('--append-system-prompt-file') ?? 'none', '.md');
 const prompt = fs.readFileSync(0, 'utf8');

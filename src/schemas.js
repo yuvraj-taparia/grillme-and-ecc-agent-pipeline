@@ -12,6 +12,14 @@ const severity = oneOf('high', 'medium', 'low');
 const findings = object({ summary: text, findings: list(object({ severity, where: text, problem: text, fix: text })) });
 const work = object({ summary: text, concerns: list(text) });
 
+const tried = object({
+  opened: { type: 'boolean' },
+  tried: list(text),
+  bugs: list(object({ title: text, severity, shows_in_a_test: { type: 'boolean' }, steps: list(text), expected: text, actual: text })),
+  scores: object({ works: { type: 'number' }, design: { type: 'number' }, polish: { type: 'number' } }),
+  verdict: text,
+});
+
 /** The shape each role has to answer in. */
 export const schemas = {
   interviewer: object({ questions: list(object({ question: text, options: list(text), recommended: text, why: text })) }),
@@ -49,11 +57,6 @@ export const schemas = {
   writer: work,
   reviewer: findings,
   security: findings,
-  tester: object({
-    opened: { type: 'boolean' },
-    tried: list(text),
-    bugs: list(object({ title: text, severity, shows_in_a_test: { type: 'boolean' }, steps: list(text), expected: text, actual: text })),
-    scores: object({ works: { type: 'number' }, design: { type: 'number' }, polish: { type: 'number' } }),
-    verdict: text,
-  }),
+  tester: tried,
+  user: tried,
 };

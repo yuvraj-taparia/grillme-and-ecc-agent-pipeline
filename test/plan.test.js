@@ -38,3 +38,10 @@ test('setting one aside sets aside everything that needs it, and nothing else', 
   assert.match(tickets[2].reason, /T2/);
   assert.deepEqual(frontier(tickets).map((t) => t.id), ['T5']);
 });
+
+test('an existing project needs no scaffold, and nothing has to wait for the first ticket', () => {
+  const existing = plan(ticket('T1', [], { kind: 'feature' }), ticket('T2'));
+  assert.deepEqual(checkPlan(existing, { existing: true }), []);
+  assert.match(checkPlan(plan(ticket('T1')), { existing: true }).join(), /already exists/);
+  assert.deepEqual(frontier(toTickets(existing, { existing: true })).map((t) => t.id), ['T1', 'T2']);
+});

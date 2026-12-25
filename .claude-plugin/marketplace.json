@@ -1,0 +1,11 @@
+{
+  "name": "ideamill",
+  "owner": { "name": "ideamill" },
+  "plugins": [
+    {
+      "name": "ideamill",
+      "source": "./",
+      "description": "Type one idea. A team of agents researches, plans, builds, tests and previews it."
+    }
+  ]
+}

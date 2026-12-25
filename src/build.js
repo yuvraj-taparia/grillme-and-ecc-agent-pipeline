@@ -38,7 +38,7 @@ export async function buildAll(ctx) {
   }
   saveRun(run);
   if (halted) throw halted;
-  for (const t of run.tickets) if (t.status === 'done') await git.removeWorktree(t.id);
+  for (const t of run.tickets) if (t.status === 'done') await git.forget(t.id);
 }
 
 async function setAside({ run, host, say }, ticket, reason) {
@@ -98,7 +98,7 @@ async function buildTicket(ctx, ticket) {
   }
 
   async function review() {
-    const job = (instruction) => `${instruction}\n\nThe change is \`git diff main...HEAD\` in this folder.\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}`;
+    const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}`;
     const jobs = [
       ['reviewer', job('Your axis is **Spec**.')],
       ['reviewer', job('Your axis is **Standards**.')],
@@ -120,7 +120,7 @@ async function buildTicket(ctx, ticket) {
 
   /** Only one ticket lands at a time, and it is checked again if anything else landed since. */
   async function land(report) {
-    const { moved, conflicts } = await git.updateFromMain(cwd);
+    const { moved, conflicts } = await git.updateFromTrunk(cwd);
     if (conflicts.length) {
       return { kind: 'collision', detail: `Someone else changed the same lines. Sort out the markers in: ${conflicts.join(', ')}` };
     }
@@ -131,7 +131,7 @@ async function buildTicket(ctx, ticket) {
     const title = `${PREFIX[ticket.kind]}: ${ticket.title.split('\n')[0]}`;
     const notes = ticket.notes.length ? `\n\nLeft for later:\n${ticket.notes.map((n) => `- ${n}`).join('\n')}` : '';
     const cause = report.root_cause ? `\n\nCause: ${report.root_cause}` : '';
-    // "Ticket: T2" on a line of its own is how landed work is recognised, so no agent may write one.
+    // "Ticket: …" on a line of its own is how landed work is recognised, so no agent may write one.
     await ctx.host.land(ticket, title, `${report.summary}${cause}${notes}`.replace(/^\s*Ticket:/gm, 'Ticket'));
     return null;
   }
@@ -165,7 +165,9 @@ function brief(run, ticket) {
   const parts = [
     data('spec', run.spec),
     data('decisions', listDecisions(run.decisions)),
-    `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}`,
+    run.mode === 'improve'
+      ? `This project already exists. Read it first and keep to its own ways. Its checks, which are locked: ${Object.keys(run.locked).map((s) => `npm run ${s}`).join(', ')}.\n\nFinished so far this time:\n${built.join('\n') || 'Nothing yet.'}`
+      : `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}`,
     `Your job:\n\n${ticketText(ticket)}`,
   ];
   if (ticket.history.length) {

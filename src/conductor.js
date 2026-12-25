@@ -11,7 +11,8 @@ import { createGit } from './git.js';
 import { askQuestions, settle, waitForAnswers } from './grill.js';
 import { createHost } from './host.js';
 import { checkPlan, newTicket, toTickets } from './plan.js';
-import { deployPreview } from './preview.js';
+import { deployPreview, publish } from './preview.js';
+import { readScripts, runChecks } from './gates.js';
 import { decisionsDoc, isReady, releaseNotes, researchDoc, writeReport } from './report.js';
 import { loadRun, lockRun, paths, saveRun } from './store.js';
 import { agentEnv, ownerEnv } from './proc.js';
@@ -20,8 +21,9 @@ import { data, listDecisions } from './words.js';
 const templates = path.join(path.dirname(fileURLToPath(import.meta.url)), '../templates');
 const VERSION = 'v0.1.0';
 
-const stages = { grill, research, plan, build, check: checkProduct, ship };
+const stages = { prepare, grill, research, plan, build, check: checkProduct, ship };
 const order = Object.keys(stages);
+const READING = 'reading'; // a clean copy of an existing project, for the ones who only need to look
 
 /** Takes a run from wherever it was left to the end, saving after every step. */
 export async function conduct(dir, { say = () => {}, signal, input, output, options = {}, tools = {} } = {}) {
@@ -33,7 +35,7 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
     if (retry) tryAgain(run);
     const env = tools.env ?? process.env;
     const budget = new Budget({ limit: run.options.budget, spent: run.spend.total });
-    const git = createGit(run.dir, { signal, worktrees: tools.worktrees ?? path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'ideamill', run.id) });
+    const git = gitFor(run, { signal, worktrees: tools.worktrees });
     const agent = createAgent({ run, budget, signal, bin: tools.claude, model: run.options.model, env: agentEnv(env), browser: findBrowser(), retryDelays: tools.retryDelays });
     const ctx = { run, git, agent, say, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
     ctx.host = createHost(run.options.host, { run, git, signal, ghBin: tools.gh, env: ctx.env, retryMs: tools.retryMs });
@@ -58,6 +60,56 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
   }
 }
 
+const gitFor = (run, { signal, worktrees } = {}) =>
+  createGit(run.dir, {
+    signal,
+    trunk: run.branch,
+    runId: run.id.split('-').at(-1),
+    worktrees: worktrees ?? path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'ideamill', run.id),
+  });
+
+/** Makes a finished product public. The command line asks the owner first. */
+export async function publishRun(dir) {
+  const run = loadRun(dir);
+  const git = gitFor(run);
+  const cwd = await buildMain({ run, git }, 'publish');
+  try {
+    return await publish({ run, cwd });
+  } finally {
+    await git.forget('publish');
+  }
+}
+
+/** What the team is working on, for the ones who have not seen the plan. */
+function about(run) {
+  if (run.mode !== 'improve') return `Here is the idea:\n\n${data('idea', run.idea)}`;
+  return [
+    `This project already exists. The goal is to improve it:\n\n${data('goal', run.idea)}`,
+    data('its README', run.readme || 'It has none.'),
+    'If you can read files, the project is in the folder you are in. Read it before you answer.',
+  ].join('\n\n');
+}
+
+/** Where to read from. Never the owner's own folder when the project is theirs. */
+async function readingRoom({ run, git }) {
+  return run.mode === 'improve' ? ((await git.resumeWorktree(READING)) ?? git.addWorktree(READING)) : run.dir;
+}
+
+/** Makes sure an existing project can be judged, and starts a branch for the work. */
+async function prepare({ run, git, say, signal }) {
+  run.from = await git.startTrunk();
+  if (!run.from) throw new Error(`${run.dir} has no git commit yet. Commit it first, so there is something to go back to.`);
+  await git.hide('.ideamill/');
+  const cwd = await git.addWorktree(READING);
+  run.locked = readScripts(cwd);
+  if (!run.locked.test) throw new Error('This project has no "test" script in its package.json, so nothing could be checked. Add one first.');
+  say('Checking that everything passes before changing anything.');
+  const broken = await runChecks(cwd, run.locked, { signal });
+  if (broken.length) throw new Error(`Some checks already fail, so new work could not be judged by them. Fix these first:\n\n${broken.map((b) => b.detail).join('\n\n')}`);
+  const readme = fs.readdirSync(cwd).find((f) => /^readme(\.\w+)?$/i.test(f));
+  run.readme = readme ? fs.readFileSync(path.join(cwd, readme), 'utf8').slice(0, 20_000) : '';
+}
+
 /** Gives everything that was set aside a fresh set of tries. */
 function tryAgain(run) {
   for (const t of run.tickets) {
@@ -67,42 +119,53 @@ function tryAgain(run) {
   delete run.check;
 }
 
-async function grill({ run, agent, say, signal, input, output }) {
+async function grill(ctx) {
+  const { run, agent, say, signal, input, output } = ctx;
+  const cwd = await readingRoom(ctx);
   if (!run.questions) {
-    run.questions = await askQuestions(agent, run);
+    run.questions = await askQuestions(agent, about(run), cwd);
     run.askUntil = Date.now() + run.options.waitMinutes * 60_000;
     saveRun(run);
   }
   say(`${run.questions.length} questions are ready.`);
   run.answers ??= await waitForAnswers({ file: paths(run.dir).answers, questions: run.questions, until: run.askUntil, input, output, signal });
   saveRun(run);
-  run.decisions = await settle(agent, { idea: run.idea, questions: run.questions, answers: run.answers });
+  run.decisions = await settle(agent, { about: about(run), questions: run.questions, answers: run.answers, cwd });
   say(`${run.decisions.filter((d) => d.by === 'you').length} decisions are yours, ${run.decisions.filter((d) => d.by === 'machine').length} are mine.`);
 }
 
-async function research({ run, agent, say }) {
-  run.research = await agent.insist('scout', `${data('idea', run.idea)}\n\n${data('decisions', listDecisions(run.decisions))}`);
+async function research(ctx) {
+  const { run, agent, say } = ctx;
+  run.research = await agent.insist('scout', `${about(run)}\n\n${data('decisions', listDecisions(run.decisions))}`, { cwd: await readingRoom(ctx) });
   say(`Looked at ${run.research.competitors.length} competitors and picked ${run.research.now.length} features.`);
 }
 
-async function plan({ run, agent, git, host, say }) {
+async function plan(ctx) {
+  const { run, agent, git, host, say } = ctx;
+  const existing = run.mode === 'improve';
+  const cwd = await readingRoom(ctx);
   if (!run.spec) {
-    const job = [data('idea', run.idea), data('decisions', listDecisions(run.decisions)), data('research', researchDoc(run))].join('\n\n');
-    let made = await agent.insist('planner', job);
-    let problems = checkPlan(made);
+    const job = [about(run), data('decisions', listDecisions(run.decisions)), data('research', researchDoc(run))].join('\n\n');
+    let made = await agent.insist('planner', job, { cwd });
+    let problems = checkPlan(made, { existing });
     if (problems.length) {
-      made = await agent.insist('planner', `${job}\n\nYour last plan could not be used:\n${problems.map((p) => `- ${p}`).join('\n')}\n\n${data('last plan', JSON.stringify(made))}`);
-      problems = checkPlan(made);
+      made = await agent.insist('planner', `${job}\n\nYour last plan could not be used:\n${problems.map((p) => `- ${p}`).join('\n')}\n\n${data('last plan', JSON.stringify(made))}`, { cwd });
+      problems = checkPlan(made, { existing });
     }
     if (problems.length) throw new Error(`The planner could not make a usable plan: ${problems.join(' ')}`);
-    Object.assign(run, { name: made.name, pitch: made.pitch, needsHuman: made.needs_a_human, tickets: toTickets(made), spec: made.spec });
+    Object.assign(run, { name: made.name, pitch: made.pitch, needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), spec: made.spec });
     saveRun(run);
   }
   say(`${run.name}: ${run.tickets.length} tickets.`);
 
   const docs = { 'spec.md': run.spec, 'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
-  fs.mkdirSync(path.join(run.dir, 'docs'), { recursive: true });
-  for (const [name, text] of Object.entries(docs)) fs.writeFileSync(path.join(run.dir, 'docs', name), `${text.trim()}\n`);
+  const folder = existing ? path.join(cwd, 'docs', 'ideamill') : path.join(run.dir, 'docs'); // never over the owner's own docs
+  fs.mkdirSync(folder, { recursive: true });
+  for (const [name, text] of Object.entries(docs)) fs.writeFileSync(path.join(folder, name), `${text.trim()}\n`);
+  if (existing) {
+    if (!(await git.hasLanded(READING)) && (await git.commitAll(cwd, 'docs'))) await git.land(READING, 'docs: what is about to be improved, and why');
+    return git.forget(READING);
+  }
   fs.copyFileSync(path.join(templates, 'gitignore'), path.join(run.dir, '.gitignore'));
   await git.init();
   await git.commitAll(run.dir, 'docs: spec, research and decisions');
@@ -113,7 +176,9 @@ async function plan({ run, agent, git, host, say }) {
 
 async function build(ctx) {
   await buildAll(ctx);
-  const first = ctx.run.tickets[0];
+  const { mode, tickets } = ctx.run;
+  if (mode === 'improve') return;
+  const [first] = tickets;
   if (first.status !== 'done') {
     throw new Error(`The first version of the product could not be built, so there is nothing to ship. Use "ideamill resume --retry" to try again.\n\n${first.reason}`);
   }
@@ -121,11 +186,14 @@ async function build(ctx) {
 
 async function ship(ctx) {
   const { run, git, host, say } = ctx;
+  const existing = run.mode === 'improve';
   if (!run.tickets.some((t) => t.id === 'D1')) {
-    run.tickets.push(newTicket({ id: 'D1', title: 'Write the README', kind: 'docs', what: 'Write the README for the finished product.', testThrough: 'reading it', criteria: ['Every command in it works'] }));
+    const what = existing ? 'Bring the README and other docs up to date with what changed. Keep their style and leave the rest alone.' : 'Write the README for the finished product.';
+    run.tickets.push(newTicket({ id: 'D1', title: existing ? 'Update the docs' : 'Write the README', kind: 'docs', what, testThrough: 'reading it', criteria: ['Every command in it works'] }));
     await host.openIssues(run.tickets);
   }
   await buildAll(ctx);
+  if (existing) return;
 
   say('Waiting for the automated checks.');
   run.checks = await host.checks();
@@ -146,7 +214,7 @@ async function ship(ctx) {
     run.preview = { kind: 'local', problem: e.message }; // a missing link should not hide a finished product
     say(`No preview link: ${e.message.split('\n')[0]}`);
   } finally {
-    await git.removeWorktree('preview');
+    await git.forget('preview');
   }
 }
 

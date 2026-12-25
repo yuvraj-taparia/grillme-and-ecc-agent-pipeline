@@ -1,5 +1,8 @@
 # What the product has to look like
 
+This is for new products. If your job says the project already exists, keep its own
+scripts, tools and habits instead: those are what the program checks, and they are locked.
+
 The program checks every ticket by running these scripts from `package.json`. The
 first ticket creates them. After that they are locked: changing them fails the ticket.
 

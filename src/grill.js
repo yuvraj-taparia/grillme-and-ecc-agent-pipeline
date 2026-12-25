@@ -4,8 +4,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { RunStopped } from './errors.js';
 import { data } from './words.js';
 
-export async function askQuestions(agent, run) {
-  const { questions } = await agent.insist('interviewer', `Here is the idea:\n\n${data('idea', run.idea)}`);
+/** `about` says what the team is working on: a new idea, or a project that already exists. */
+export async function askQuestions(agent, about, cwd) {
+  const { questions } = await agent.insist('interviewer', about, { cwd });
   return questions.slice(0, 8).map((q, i) => ({ id: `Q${i + 1}`, ...q }));
 }
 
@@ -71,16 +72,17 @@ export async function waitForAnswers({ file, questions, until, input = process.s
 }
 
 /** Turns answers into decisions. Yours are kept word for word; the decider settles only what is open. */
-export async function settle(agent, { idea, questions, answers }) {
+export async function settle(agent, { about, questions, answers, cwd }) {
   const open = questions.filter((q) => !(q.id in answers));
   const yours = questions.filter((q) => q.id in answers).map((q) => ({ question: q.question, answer: answers[q.id], by: 'you', why: '' }));
   const { answers: decided, further } = await agent.insist(
     'decider',
     [
-      data('idea', idea),
+      about,
       data('what they answered', yours.length ? yours.map((d) => `- ${d.question}\n  ${d.answer}`).join('\n') : 'Nothing. It is all yours.'),
       `Open questions:\n\n${open.length ? open.map(showQuestion).join('\n\n') : 'None. Only the branches their answers open up.'}`,
     ].join('\n\n'),
+    { cwd },
   );
   const rest = open.map((q) => {
     const d = decided.find((a) => a.id === q.id);

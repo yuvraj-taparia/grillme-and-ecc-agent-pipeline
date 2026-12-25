@@ -1,6 +1,8 @@
 ---
 model: opus
 cap: 1
+tools: Read, Glob, Grep
+allow: Read, Glob, Grep
 uses: mattpocock-skills/grilling
 ---
 # Interviewer

@@ -17,6 +17,10 @@ const body = () => (flag('--body-file') === '-' ? fs.readFileSync(0, 'utf8') : f
 state.log.push(args.slice(0, 3).join(' '));
 
 switch (`${args[0]} ${args[1]}`) {
+  case 'auth status':
+    if (state.signedIn === false) fail('You are not logged into any GitHub hosts.');
+    console.log("  - Token scopes: 'repo', 'workflow'");
+    break;
   case 'repo create': {
     if (state.taken?.includes(args[2])) fail('GraphQL: Name already exists on this account (createRepository)');
     if (!args.includes('--private')) fail('not private!');
