@@ -87,6 +87,15 @@ test('serious review findings go back to the builder; small ones are kept as not
     assert.doesNotMatch(jobs('T3'), /app\.test\.js/);
   });
 
+  test('only one ticket is checked at a time, so a busy computer cannot fail good work', async (t) => {
+    const log = path.join(tmp(t), 'log');
+    const slowBuild = `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(log)}, 'start '); await new Promise((ok) => setTimeout(ok, 700)); fs.appendFileSync(${JSON.stringify(log)}, 'end ');\n`;
+    const s = await setup(t, [ticket('T2'), ticket('T3'), ticket('T4')], { builder: (c) => (write(c.cwd, { 'build.js': slowBuild }), good(c)) });
+    await s.build();
+    assert.deepEqual(Object.values(s.state()), ['done', 'done', 'done']);
+    assert.match(fs.readFileSync(log, 'utf8'), /^(start end )+$/);
+  });
+
   test('nobody keeps losing the race: five tickets editing the same line all get in', async (t) => {
     const ids = ['T2', 'T3', 'T4', 'T5', 'T6'];
     let ready = 0;

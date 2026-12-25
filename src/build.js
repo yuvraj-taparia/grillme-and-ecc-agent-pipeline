@@ -12,7 +12,6 @@ const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', fix: 'fix', chor
 /** Builds every ticket that can be built, several at a time. Returns when nothing more can start. */
 export async function buildAll(ctx) {
   const { run, git, host, say, parallel = 3 } = ctx;
-  ctx.queue ??= Promise.resolve();
   await host.sync();
   for (const t of run.tickets) if (t.status === 'building') t.status = 'todo';
 
@@ -65,7 +64,7 @@ async function buildTicket(ctx, ticket) {
 
   try {
     if (ticket.history.at(-1)?.kind === 'collision') {
-      leave = await takeTurn(ctx);
+      leave = await takeTurn(ctx, 'landing');
       await git.updateFromTrunk(cwd); // tidying up after the stop took the markers away, so bring them back
     }
     while (ticket.attempts < MAX_ATTEMPTS && ticket.collisions < MAX_COLLISIONS) {
@@ -102,7 +101,7 @@ async function buildTicket(ctx, ticket) {
     const reviewed = ticket.kind === 'docs' ? null : await review();
     if (reviewed) return reviewed;
 
-    leave ??= await takeTurn(ctx);
+    leave ??= await takeTurn(ctx, 'landing');
     const collided = await land(report);
     // After a collision it keeps its turn, or others could land first every time and it would never get in.
     if (collided?.kind !== 'collision') leave = leave();
@@ -110,7 +109,9 @@ async function buildTicket(ctx, ticket) {
   }
 
   async function check() {
-    const { ok, failures } = await runGates({ git, cwd, ticket, locked: run.locked, signal: ctx.signal });
+    // One ticket at a time: checks competing for the computer run into time limits, and good work fails.
+    const next = await takeTurn(ctx, 'checking');
+    const { ok, failures } = await runGates({ git, cwd, ticket, locked: run.locked, signal: ctx.signal }).finally(next);
     return ok ? null : { kind: 'checks', detail: failures.map((f) => `### ${f.gate}\n${f.detail}`).join('\n\n') };
   }
 
@@ -165,11 +166,12 @@ function finish({ run, say }, ticket) {
   say(`${ticket.id} done: ${ticket.title}`);
 }
 
-/** Waits until it is this ticket's turn to land. Returns what to call to let the next one go. */
-async function takeTurn(ctx) {
+/** Waits for this ticket's turn at something only one may do. Returns what to call to let the next one go. */
+async function takeTurn(ctx, what) {
+  ctx.turns ??= {};
   let leave;
-  const before = ctx.queue;
-  ctx.queue = new Promise((ok) => (leave = ok));
+  const before = ctx.turns[what];
+  ctx.turns[what] = new Promise((ok) => (leave = ok));
   await before;
   return leave;
 }
