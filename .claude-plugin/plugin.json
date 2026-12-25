@@ -1,0 +1,7 @@
+{
+  "name": "ideamill",
+  "version": "0.1.0",
+  "description": "Type one idea. A team of agents researches, plans, builds, tests and previews it.",
+  "author": { "name": "ideamill" },
+  "keywords": ["agents", "autonomous", "sdlc", "tdd", "grilling"]
+}

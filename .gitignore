@@ -1,0 +1,4 @@
+.ideamill/
+.superpowers/
+node_modules/
+*.log
