@@ -5,3 +5,6 @@ export const listDecisions = (decisions) =>
   decisions.map((d) => `- **${d.question}** ${d.answer}${d.by === 'you' ? ' (the owner said so)' : ''}`).join('\n');
 
 export const money = (n) => `$${n.toFixed(2)}`;
+
+/** A path as one word of a shell command, so the command still works when pasted. */
+export const quote = (text) => (/["$`\\!]/.test(text) ? `'${text.replaceAll("'", `'\\''`)}'` : `"${text}"`);

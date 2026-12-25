@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadRole, roleNames } from '../src/roles.js';
 import { here } from './helpers.js';
 
-const TEAM = ['builder', 'debugger', 'decider', 'interviewer', 'planner', 'reviewer', 'scout', 'security', 'tester', 'user', 'writer'];
+const TEAM = ['builder', 'debugger', 'decider', 'interviewer', 'planner', 'prover', 'prover-cli', 'reviewer', 'scout', 'security', 'tester', 'user', 'writer'];
 const all = () => TEAM.map((n) => loadRole(n));
 
 test('the whole team is present and complete', () => {
@@ -51,6 +51,13 @@ test('the ones who ask and plan can read an existing project, but not change or 
 test('the tester drives the browser it was given', () => {
   const { mcp } = loadRole('tester', { browser: '/x/chrome' });
   assert.ok(mcp.mcpServers.playwright.args.includes('/x/chrome'));
+});
+
+test('the ones who prove the main job work like the customers, on a smaller allowance', () => {
+  assert.deepEqual(loadRole('prover-cli').tools, loadRole('user').tools);
+  assert.deepEqual(loadRole('prover', { browser: '/x/chrome' }).tools, []);
+  assert.deepEqual(loadRole('prover', { browser: '/x/chrome' }).mcp, loadRole('tester', { browser: '/x/chrome' }).mcp);
+  for (const name of ['prover', 'prover-cli']) assert.deepEqual([loadRole(name).model, loadRole(name).capUsd], ['sonnet', 1], name);
 });
 
 test('an unknown role is an error', () => {

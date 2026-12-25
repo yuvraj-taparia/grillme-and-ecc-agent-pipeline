@@ -7,7 +7,7 @@ import { createGit } from '../src/git.js';
 import { createHost } from '../src/host.js';
 import { newTicket } from '../src/plan.js';
 import { createRun } from '../src/store.js';
-import { AgentFailed, AgentUnavailable, RunStopped } from '../src/errors.js';
+import { AgentFailed, AgentUnavailable, BudgetExhausted, RunStopped } from '../src/errors.js';
 import { PRODUCT, clean, crew, fake, tmp, write } from './helpers.js';
 
 const ticket = (id, more = {}) => newTicket({ id, title: `Add ${id}`, kind: 'feature', what: `do ${id}`, testThrough: 'function', criteria: [`${id} works`], ...more });
@@ -49,6 +49,47 @@ test('independent tickets are built at the same time and all land', async (t) =>
   assert.deepEqual(s.state(), { T2: 'done', T3: 'done', T4: 'done' });
   assert.equal(most, 2);
   for (const id of ['T2', 'T3', 'T4']) assert.ok(fs.existsSync(path.join(s.dir, `src/${id}.js`)));
+});
+
+test('no optional ticket starts while a main one is unfinished, and then they start in list order', async (t) => {
+  const unfinished = {};
+  let s;
+  s = await setup(t, [ticket('T2', { main: true }), ticket('T3', { main: true }), ticket('T4'), ticket('T5'), ticket('T6')], {
+    builder: async (c) => {
+      unfinished[c.label] = s.run.tickets.filter((x) => x.main && x.status !== 'done').length;
+      await new Promise((ok) => setTimeout(ok, c.label === 'T3' ? 400 : 20));
+      return good(c);
+    },
+  });
+  await s.build();
+  assert.deepEqual(s.said.filter((m) => / started:/.test(m)).map((m) => m.split(' ')[0]), ['T2', 'T3', 'T4', 'T5', 'T6']);
+  assert.deepEqual([unfinished.T4, unfinished.T5, unfinished.T6], [0, 0, 0]);
+});
+
+/** A builder that runs out of money on one ticket, a little after the others have had time to finish. */
+const runsOutOn = (id) => async (c) => {
+  if (c.label !== id) return good(c);
+  await new Promise((ok) => setTimeout(ok, 300));
+  throw new BudgetExhausted();
+};
+
+test('a feature is not built past a more valuable one that is still waiting and then runs out of money', async (t) => {
+  const s = await setup(t, [ticket('T2'), ticket('T3', { blockedBy: ['T2'] }), ticket('T4')], { builder: runsOutOn('T3') });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'aside', T4: 'aside' });
+  assert.equal(s.run.tickets[2].dropped, true);
+});
+
+test('a feature that waits for one listed after it keeps its place in the order of value', async (t) => {
+  const s = await setup(t, [ticket('T2', { blockedBy: ['T3'] }), ticket('T3'), ticket('T4')], { builder: runsOutOn('T2') });
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'aside', T3: 'done', T4: 'aside' });
+});
+
+test('features that each wait for one listed later are all built', async (t) => {
+  const s = await setup(t, [ticket('T2', { blockedBy: ['T4'] }), ticket('T3', { blockedBy: ['T5'] }), ticket('T4'), ticket('T5')], {});
+  await s.build();
+  assert.deepEqual(s.state(), { T2: 'done', T3: 'done', T4: 'done', T5: 'done' });
 });
 
 test('failed checks go to the debugger with the evidence', async (t) => {
@@ -137,6 +178,22 @@ test('serious review findings go back to the builder; small ones are kept as not
     await s.build();
     assert.deepEqual(seen, [true, true]);
     assert.deepEqual(s.state(), { T2: 'done', T3: 'done' });
+  });
+
+  test('a feature with a collision to sort out does not hold up the more valuable one it waits for', { timeout: 30_000 }, async (t) => {
+    let stopped = false;
+    const s = await setup(t, [ticket('T2', { kind: 'chore' }), ticket('T3', { kind: 'chore' })], {
+      builder: (c) => (c.label === 'T1' ? good(c) : (write(c.cwd, { 'NOTES.md': `${c.label}\n` }), done)),
+      debugger: ({ cwd }) => {
+        if (!stopped) { stopped = true; throw new RunStopped(); }
+        write(cwd, { 'NOTES.md': 'T2 T3\n' });
+        return done;
+      },
+    });
+    await assert.rejects(s.build(), RunStopped);
+    s.run.tickets.unshift(ticket('T1')); // as when one that was set aside is tried again
+    await s.build();
+    assert.deepEqual(s.state(), { T1: 'done', T2: 'done', T3: 'done' });
   });
 
   test('a collision settled by keeping what was already there is settled', async (t) => {

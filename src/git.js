@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { run as exec } from './proc.js';
+import { run as exec, safeEnv } from './proc.js';
 
 // Agents write files in these repositories, so nothing in them may run by itself or change who commits.
 // The owner's own settings must not change what the commands below do, either.
@@ -84,13 +84,40 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
 
     treeOf: (id) => path.join(worktrees, id),
 
-    /** A fresh, separate copy of the trunk for one ticket. Any earlier try at it is thrown away. */
-    async addWorktree(id) {
+    /** Names the exact files on the trunk, however they got there. */
+    trunkTree: async () => (await run(['rev-parse', '--verify', `${trunk}^{tree}`])).trim(),
+
+    /** A fresh, separate copy of the trunk, or of `from`. Any earlier try at it is thrown away. */
+    async addWorktree(id, from = trunk) {
       if (!identity) await findIdentity();
       const tree = git.treeOf(id);
       await git.removeWorktree(id);
-      await run(['worktree', 'add', '-q', '-f', '-B', branchOf(id), tree, trunk]);
+      await run(['worktree', 'add', '-q', '-f', '-B', branchOf(id), tree, from]);
       return tree;
+    },
+
+    /** Every commit message up to `commit`. */
+    messages: async (commit) => (await run(['log', commit, '--format=%B'])).split('\n').map((line) => line.trim()),
+
+    /** Moves a branch of ours to a commit. Left alone if it is there already, as the owner may have it open. */
+    async point(branch, commit) {
+      if ((await raw(['rev-parse', '-q', '--verify', `refs/heads/${branch}`])).stdout.trim() !== commit) await run(['branch', '-f', branch, commit]);
+    },
+
+    /** Removes a branch of ours, if there is one and nobody has it open. */
+    async drop(branch) {
+      await raw(['branch', '-q', '-D', branch]);
+    },
+
+    /** The files of a commit as a plain folder with no tie to git. `index` is a scratch file, so the owner's is not used. */
+    async copy(commit, folder, index) {
+      const env = { ...safeEnv(), GIT_INDEX_FILE: index };
+      try {
+        await run(['read-tree', commit], { env });
+        await run(['checkout-index', '-a', '-f', `--prefix=${folder}/`], { env });
+      } finally {
+        fs.rmSync(index, { force: true });
+      }
     },
 
     /** Picks a ticket up where it was left, minus anything half-written. */

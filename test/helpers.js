@@ -1,10 +1,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const fake = (name) => path.join(here, 'fakes', name);
+
+/** Puts stand-ins for the notification commands of Linux and macOS in a folder. */
+export function standInNotifier(dir) {
+  const script = `#!${process.execPath}\nimport(${JSON.stringify(pathToFileURL(fake('notify.js')).href)});\n`;
+  for (const name of ['notify-send', 'osascript']) fs.writeFileSync(path.join(dir, name), script, { mode: 0o755 });
+}
 
 export function tmp(t, prefix = 'ideamill-test-') {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));

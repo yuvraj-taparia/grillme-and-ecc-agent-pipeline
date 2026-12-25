@@ -5,15 +5,19 @@ import { fileURLToPath } from 'node:url';
 import { createAgent } from './agent.js';
 import { findBrowser } from './browser.js';
 import { Budget } from './budget.js';
-import { buildAll } from './build.js';
+import { buildAll, setAside } from './build.js';
 import { buildMain, checkProduct } from './check.js';
+import { handOver } from './handover.js';
+import { proveMain } from './prove.js';
 import { createGit } from './git.js';
 import { askQuestions, settle, waitForAnswers } from './grill.js';
 import { createHost } from './host.js';
-import { checkPlan, newTicket, toTickets } from './plan.js';
+import { adoptMainJob, checkPlan, mainJobDoc, numberSteps, toTickets } from './plan.js';
 import { deployPreview, publish } from './preview.js';
 import { readScripts, runChecks } from './gates.js';
-import { decisionsDoc, isReady, releaseNotes, researchDoc, writeReport } from './report.js';
+import { decisionsDoc, releaseNotes, researchDoc, writeReport } from './report.js';
+import { NOT_WORKING, READY, verdict } from './verdict.js';
+import { BudgetExhausted, RunStopped, WaitedTooLong } from './errors.js';
 import { clearLeftovers } from './leftovers.js';
 import { serve } from './serve.js';
 import { loadRun, lockRun, paths, saveRun } from './store.js';
@@ -28,24 +32,36 @@ const order = Object.keys(stages);
 const READING = 'reading'; // a clean copy of an existing project, for the ones who only need to look
 
 /** Takes a run from wherever it was left to the end, saving after every step. */
-export async function conduct(dir, { say = () => {}, signal, input, output, options = {}, tools = {} } = {}) {
+export async function conduct(dir, { say = () => {}, notify = () => {}, signal, input, output, options = {}, tools = {} } = {}) {
   const unlock = lockRun(dir);
   try {
     const run = loadRun(dir);
+    // Never awaited, so a slow notification holds nothing up.
+    const tell = (text) => void notify(run.name ?? path.basename(run.dir), text);
     await clearLeftovers(run);
     const { retry, ...changes } = options;
     delete run.paused;
+    delete run.verdict;
+    if (run.stage !== 'done') {
+      // All are about an earlier version of the work, and are made again at the end.
+      delete run.preview;
+      delete run.works;
+      delete run.releaseProblem;
+    }
+    if (!run.mainJob && run.tickets.length) adoptMainJob(run);
     Object.assign(run.options, changes);
     if (retry) tryAgain(run);
     const env = tools.env ?? process.env;
     const budget = new Budget({ limit: run.options.budget, spent: run.spend.total });
     const git = gitFor(run, { signal, worktrees: tools.worktrees });
-    const agent = createAgent({ run, budget, signal, bin: tools.claude, model: run.options.model, env: agentEnv(env), browser: findBrowser(), retryDelays: tools.retryDelays });
-    const ctx = { run, git, agent, say, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
+    const agent = createAgent({ run, budget, signal, bin: tools.claude, model: run.options.model, env: agentEnv(env), browser: findBrowser(), retryDelays: tools.retryDelays, clock: tools.clock, say });
+    const ctx = { run, git, agent, budget, say, tell, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
     ctx.host = createHost(run.options.host, { run, git, signal, ghBin: tools.gh, env: ctx.env, retryMs: tools.retryMs });
     ctx.fixtures = (cwd) => writeCi(run, cwd);
 
     try {
+      // Nothing is reported as shipped on a version nobody proved.
+      if (run.stage === 'ship' && (!run.proof || run.proof.tree !== (await git.trunkTree()))) run.stage = 'check';
       while (run.stage !== 'done') {
         say(`— ${run.stage} —`);
         await stages[run.stage](ctx);
@@ -54,18 +70,46 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
       }
     } catch (e) {
       run.paused = e.message;
-      saveRun(run);
-      writeReport(run, { paused: e.message });
+      await finishStopped(ctx, e);
+      writeReport(run, { paused: e.message, fix: e.fix, outOfMoney: e instanceof BudgetExhausted });
+      if (!signal?.aborted) tell(`Stopped: ${e.message.split('\n')[0]}`); // whoever pressed stop already knows
       throw e;
     }
+    await judge(run, git);
+    saveRun(run);
     writeReport(run);
+    tell(run.verdict);
     return run;
   } finally {
     unlock();
   }
 }
 
-const gitFor = (run, { signal, worktrees } = {}) =>
+/**
+ * What can still be done for someone once a run has stopped, none of it needing an agent: the last
+ * version that works, and a preview of it if the run only stopped because it had waited long enough.
+ * The stage is kept, so resume carries on. A failure here must not hide why the run stopped.
+ */
+async function finishStopped(ctx, error) {
+  const { run, say } = ctx;
+  const git = gitFor(run); // without the signal: after a stop it would refuse to run
+  try {
+    await judge(run, git);
+    saveRun(run);
+    await handOver(run);
+    if (error instanceof WaitedTooLong && run.mode !== 'improve' && run.verdict !== NOT_WORKING) await preview({ ...ctx, git, signal: undefined });
+    saveRun(run);
+  } catch (e) {
+    say(`Could not finish off: ${e.message.split('\n')[0]}`);
+  }
+}
+
+/** A trunk that cannot be read has nothing proved on it. */
+async function judge(run, git) {
+  run.verdict = verdict(run, await git.trunkTree().catch(() => undefined));
+}
+
+const gitFor =(run, { signal, worktrees } = {}) =>
   createGit(run.dir, {
     signal,
     trunk: run.branch,
@@ -74,12 +118,13 @@ const gitFor = (run, { signal, worktrees } = {}) =>
   });
 
 /** Makes a finished product public. The command line asks the owner first. */
-export async function publishRun(dir) {
+export async function publishRun(dir, { tools = {} } = {}) {
   const unlock = lockRun(dir);
   const run = loadRun(dir);
-  const git = gitFor(run);
+  const git = gitFor(run, { worktrees: tools.worktrees });
   try {
-    return await publish({ run, cwd: await buildMain({ run, git }, 'publish') });
+    const cwd = await buildMain({ run, git }, 'publish', run.proof?.commit);
+    return await publish({ run, cwd, bin: tools.vercel, env: ownerEnv(tools.env ?? process.env) });
   } finally {
     await git.forget('publish');
     unlock();
@@ -126,14 +171,20 @@ async function prepare({ run, git, say, signal }) {
 /** Gives everything that was set aside a fresh set of tries. */
 function tryAgain(run) {
   for (const t of run.tickets) {
-    if (t.status === 'aside') Object.assign(t, { status: 'todo', attempts: 0, collisions: 0, reason: undefined });
+    if (t.status === 'aside') Object.assign(t, { status: 'todo', attempts: 0, collisions: 0, reason: undefined, dropped: undefined });
   }
   if (order.indexOf(run.stage) > order.indexOf('build') || run.stage === 'done') run.stage = 'build';
   delete run.check;
+  delete run.checks;
+  delete run.unproved;
+  delete run.gaveUpOn;
+  delete run.mainProved; // the later work is proved again before anything more is built on it
+  delete run.works;
+  run.repairs = 0;
 }
 
 async function grill(ctx) {
-  const { run, agent, say, signal, input, output } = ctx;
+  const { run, agent, say, tell, signal, input, output } = ctx;
   const cwd = await readingRoom(ctx);
   if (!run.questions) {
     run.questions = await askQuestions(agent, about(run), cwd);
@@ -141,6 +192,10 @@ async function grill(ctx) {
   if (!run.answers) run.askUntil = Date.now() + run.options.waitMinutes * 60_000; // starts again after a stop
   saveRun(run);
   say(`${run.questions.length} questions are ready.`);
+  const asked = run.questions.length;
+  if (asked && !run.answers && run.options.waitMinutes > 0 && !fs.existsSync(paths(run.dir).answers)) {
+    tell(`${asked} ${asked === 1 ? 'question is' : 'questions are'} waiting for your answer.`);
+  }
   run.answers ??= await waitForAnswers({ file: paths(run.dir).answers, questions: run.questions, until: run.askUntil, input, output, signal });
   saveRun(run);
   run.decisions = await settle(agent, { about: about(run), questions: run.questions, answers: run.answers, cwd });
@@ -166,12 +221,12 @@ async function plan(ctx) {
       problems = checkPlan(made, { existing });
     }
     if (problems.length) throw new Error(`The planner could not make a usable plan: ${problems.join(' ')}`);
-    Object.assign(run, { name: made.name, pitch: made.pitch, needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), spec: made.spec });
+    Object.assign(run, { name: made.name, pitch: made.pitch, needsHuman: made.needs_a_human, tickets: toTickets(made, { existing }), mainJob: numberSteps(made.main_job), spec: made.spec });
     saveRun(run);
   }
   say(`${run.name}: ${run.tickets.length} tickets.`);
 
-  const docs = { 'spec.md': run.spec, 'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
+  const docs = { 'spec.md': `${run.spec.trim()}\n\n${mainJobDoc(run.mainJob)}`,'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
   const folder = existing ? path.join(cwd, 'docs', 'ideamill') : path.join(run.dir, 'docs'); // never over the owner's own docs
   fs.mkdirSync(folder, { recursive: true });
   for (const [name, text] of Object.entries(docs)) fs.writeFileSync(path.join(folder, name), `${text.trim()}\n`);
@@ -187,39 +242,66 @@ async function plan(ctx) {
   await host.openIssues(run.tickets);
 }
 
+/** The main job first, proved, and only then anything optional on top of it. */
 async function build(ctx) {
-  await buildAll(ctx);
-  const { mode, tickets } = ctx.run;
-  if (mode === 'improve') return;
-  const [first] = tickets;
-  if (first.status !== 'done') {
+  const { run } = ctx;
+  if (!run.mainProved) {
+    run.mainProved = await proveMain(ctx, { mainOnly: true });
+    saveRun(run);
+  }
+  const [first] = run.tickets;
+  if (run.mode !== 'improve' && first.status !== 'done') {
     throw new Error(`The first version of the product could not be built, so there is nothing to ship. Use "ideamill resume --retry" to try again.\n\n${first.reason}`);
   }
+  if (!run.mainProved) {
+    for (const t of run.tickets.filter((t) => !t.main && t.status === 'todo')) {
+      await setAside(ctx, t, 'The main job does not work yet, so nothing was built on top of it.');
+    }
+  }
+  await buildAll(ctx);
 }
 
 async function ship(ctx) {
   const { run, git, host, say } = ctx;
-  const existing = run.mode === 'improve';
-  if (!run.tickets.some((t) => t.id === 'D1')) {
-    const what = existing ? 'Bring the README and other docs up to date with what changed. Keep their style and leave the rest alone.' : 'Write the README for the finished product.';
-    run.tickets.push(newTicket({ id: 'D1', title: existing ? 'Update the docs' : 'Write the README', kind: 'docs', what, testThrough: 'reading it', criteria: ['Every command in it works'] }));
-    await host.openIssues(run.tickets);
-  }
-  await buildAll(ctx);
-  if (existing) return;
+  await handOver(run);
+  if (run.mode === 'improve') return;
 
   say('Waiting for the automated checks.');
-  run.checks = await host.checks();
-  if (isReady(run) && !run.release) {
-    run.release = (await host.release(VERSION, releaseNotes(run))) ?? VERSION;
-    say(`Released ${VERSION}.`);
+  run.checks = await asked(ctx, () => host.checks(), () => 'unanswered');
+  await judge(run, git);
+  delete run.releaseProblem;
+  if (run.verdict === READY && !run.release) {
+    run.release = await asked(ctx, async () => (await host.release(VERSION, releaseNotes(run))) ?? VERSION, (e) => {
+      run.releaseProblem = e.message;
+    });
+    if (run.release) say(`Released ${VERSION}.`);
   }
   saveRun(run);
 
   run.preview = { kind: 'local' };
+  if (run.verdict === NOT_WORKING) return; // no link to something that was never seen to work
+  await preview(ctx);
+}
+
+/** Asks GitHub for something the report can do without. Being stopped still stops. */
+async function asked({ signal, say }, ask, otherwise) {
+  try {
+    return await ask();
+  } catch (e) {
+    if (e.halt) throw e;
+    if (signal?.aborted) throw new RunStopped();
+    say(`GitHub did not do it: ${e.message.split('\n')[0]}`);
+    return otherwise(e);
+  }
+}
+
+/** A private link to the proved version, if one was chosen. */
+async function preview(ctx) {
+  const { run, git, say } = ctx;
+  run.preview = { kind: 'local' };
   if (run.options.preview !== 'vercel') return;
   try {
-    const cwd = await buildMain(ctx, 'preview');
+    const cwd = await buildMain(ctx, 'preview', run.proof?.commit); // never anything that was not proved
     const { url, access } = await deployPreview({ run, cwd, bin: ctx.tools.vercel, env: ctx.env, signal: ctx.signal });
     say(`Preview: ${url} (${access})`);
   } catch (e) {

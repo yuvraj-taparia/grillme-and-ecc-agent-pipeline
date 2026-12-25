@@ -1,6 +1,7 @@
-import { AgentFailed } from './errors.js';
+import { expectedCost } from './budget.js';
+import { AgentFailed, BudgetExhausted } from './errors.js';
 import { readScripts, runGates, touchedChecks } from './gates.js';
-import { frontier, parkDependents } from './plan.js';
+import { byValue, frontier, parkDependents } from './plan.js';
 import { saveRun } from './store.js';
 import { together } from './together.js';
 import { data, listDecisions } from './words.js';
@@ -9,8 +10,14 @@ const MAX_ATTEMPTS = 3;
 const MAX_COLLISIONS = 3;
 const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', fix: 'fix', chore: 'chore', docs: 'docs' };
 
+const NO_MONEY = 'There was not enough money left for it.';
+/** A planned feature the main job does not need. These are what gets left out when money runs short. */
+const optional = (t) => !t.main && t.id.startsWith('T');
+/** The docs and the essential fixes may use part of the money kept back. Features may not. */
+const ceilingFor = (t) => (t.kind === 'docs' || t.repair || (t.id.startsWith('B') && t.severity === 'high') ? 'finishing' : 'building');
+
 /** Builds every ticket that can be built, several at a time. Returns when nothing more can start. */
-export async function buildAll(ctx) {
+export async function buildAll(ctx, { mainOnly = false } = {}) {
   const { run, git, host, say, parallel = 3 } = ctx;
   await host.sync();
   for (const t of run.tickets) if (t.status === 'building') t.status = 'todo';
@@ -22,28 +29,50 @@ export async function buildAll(ctx) {
       await setAside(ctx, t, t.reason).catch((e) => (halted ??= e)); // others may still be working, so do not leave yet
     }
     if (!halted) {
-      for (const t of frontier(run.tickets).slice(0, parallel - active.size)) {
+      let droppedSome = false;
+      const order = byValue(run.tickets);
+      const ready = frontier(run.tickets).filter((t) => t.main || !mainOnly);
+      for (const t of ready.sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
+        if (active.size >= parallel) break;
+        // A feature does not start past a more valuable one that is still waiting: money might not reach that one.
+        if (optional(t) && order.slice(0, order.indexOf(t)).some((x) => optional(x) && x.status === 'todo')) continue;
+        if (optional(t) && !affords(ctx, t, active)) {
+          // What is running may turn out cheaper than expected, so look again once it has finished.
+          if (!active.size) {
+            await dropForMoney(ctx, t).catch((e) => (halted ??= e));
+            droppedSome = true;
+          }
+          break;
+        }
         t.status = 'building';
         say(`${t.id} started: ${t.title}`);
-        const work = buildTicket(ctx, t)
-          .catch((e) => {
+        const ahead = () => [...active.values()].filter((a) => order.indexOf(a.ticket) < order.indexOf(t)).map((a) => a.work);
+        const entry = { ticket: t, from: t.cost ?? 0, expected: expectedCost(run.tickets, t) };
+        entry.work = buildTicket(ctx, t, ahead)
+          .catch(async (e) => {
+            // Once something has landed, running out costs this ticket and not the run.
+            if (e instanceof BudgetExhausted && run.tickets.some((x) => x.status === 'done')) return dropForMoney(ctx, t);
             t.status = 'todo';
+            throw e;
+          })
+          .catch((e) => {
             halted ??= e;
           })
           .finally(() => active.delete(t.id));
-        active.set(t.id, work);
+        active.set(t.id, entry);
       }
       saveRun(run);
+      if (droppedSome) continue;
     }
     if (!active.size) break;
-    await Promise.race(active.values());
+    await Promise.race([...active.values()].map((a) => a.work));
   }
   saveRun(run);
   if (halted) throw halted;
   for (const t of run.tickets) if (t.status === 'done') await git.forget(t.id);
 }
 
-async function setAside({ run, host, say }, ticket, reason) {
+export async function setAside({ run, host, say }, ticket, reason) {
   ticket.status = 'aside';
   ticket.reason = reason;
   saveRun(run);
@@ -51,7 +80,24 @@ async function setAside({ run, host, say }, ticket, reason) {
   await host.setAside(ticket);
 }
 
-async function buildTicket(ctx, ticket) {
+/** Whether there is building money for this after what running tickets are still expected to use. */
+function affords({ run, budget }, ticket, active) {
+  if (!budget) return true; // no purse, nothing to run short of
+  const running = [...active.values()].map((a) => Math.max(0, a.expected - ((a.ticket.cost ?? 0) - a.from)));
+  const committed = running.reduce((sum, cost) => sum + cost, 0);
+  return budget.fits(expectedCost(run.tickets, ticket), 'building', committed);
+}
+
+/** Drops this ticket, and with it every less valuable feature, so none is built in place of a better one. */
+async function dropForMoney(ctx, ticket) {
+  const order = byValue(ctx.run.tickets);
+  const later = order.slice(order.indexOf(ticket) + 1).filter((t) => optional(t) && t.status === 'todo');
+  const dropped = [ticket, ...later];
+  for (const t of dropped) Object.assign(t, { status: 'aside', dropped: true }); // all at once, before anything can start
+  for (const t of dropped) await setAside(ctx, t, NO_MONEY);
+}
+
+async function buildTicket(ctx, ticket, ahead) {
   const { run, agent, git, say } = ctx;
   if (await git.hasLanded(ticket.id)) return finish(ctx, ticket);
 
@@ -64,7 +110,7 @@ async function buildTicket(ctx, ticket) {
 
   try {
     if (ticket.history.at(-1)?.kind === 'collision') {
-      leave = await takeTurn(ctx, 'landing');
+      await claimLanding();
       await git.updateFromTrunk(cwd); // tidying up after the stop took the markers away, so bring them back
     }
     while (ticket.attempts < MAX_ATTEMPTS && ticket.collisions < MAX_COLLISIONS) {
@@ -80,16 +126,34 @@ async function buildTicket(ctx, ticket) {
   }
   await setAside(ctx, ticket, `It failed ${ticket.history.length} times. The last problem:\n\n${ticket.history.at(-1).detail}`);
 
+  /** Takes this ticket's turn to land. All waiting for others comes first: whoever has the turn waits for nobody. */
+  async function claimLanding() {
+    if (leave) return;
+    if (optional(ticket)) {
+      // A feature lands only once the more valuable ones beside it are through, and not if money stopped one.
+      await Promise.all(ahead());
+      const order = byValue(run.tickets);
+      if (order.slice(0, order.indexOf(ticket)).some((t) => t.dropped)) throw new BudgetExhausted();
+    }
+    leave = await takeTurn(ctx, 'landing');
+  }
+
+  /** How an agent is called for this ticket: what it may spend, and where the cost is noted. */
+  function forTicket() {
+    return { cwd, label: ticket.id, ceiling: ceilingFor(ticket), onCost: (usd) => (ticket.cost = Math.round(((ticket.cost ?? 0) + usd) * 1e6) / 1e6) };
+  }
+
   /** One go at the ticket. Returns what went wrong, or null once it has landed. */
   async function tryOnce() {
     const last = ticket.history.at(-1);
     let report;
     try {
-      report = await agent.call(whoFor(ticket, last), brief(run, ticket), { cwd, label: ticket.id });
+      report = await agent.call(whoFor(ticket, last), brief(run, ticket), forTicket());
     } catch (e) {
-      if (!(e instanceof AgentFailed)) throw e;
+      if (!(e instanceof AgentFailed || e instanceof BudgetExhausted)) throw e;
       ctx.fixtures?.(cwd);
       await git.commitAll(cwd, `${ticket.id}: unfinished`); // keep what there is for the next try
+      if (e instanceof BudgetExhausted) throw e;
       return { kind: 'gave up', detail: e.message };
     }
     ctx.fixtures?.(cwd);
@@ -101,7 +165,7 @@ async function buildTicket(ctx, ticket) {
     const reviewed = ticket.kind === 'docs' ? null : await review();
     if (reviewed) return reviewed;
 
-    leave ??= await takeTurn(ctx, 'landing');
+    await claimLanding();
     const collided = await land(report);
     // After a collision it keeps its turn, or others could land first every time and it would never get in.
     if (collided?.kind !== 'collision') leave = leave();
@@ -128,7 +192,7 @@ async function buildTicket(ctx, ticket) {
     ];
     let reports;
     try {
-      reports = await together(jobs.map(([role, task]) => agent.insist(role, task, { cwd, label: ticket.id })));
+      reports = await together(jobs.map(([role, task]) => agent.insist(role, task, forTicket())));
     } catch (e) {
       if (!(e instanceof AgentFailed)) throw e;
       return { kind: 'review', detail: `The review could not be completed, so this cannot go in: ${e.message} Make the change smaller if you can.` };

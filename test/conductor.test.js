@@ -1,10 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { conduct } from '../src/conductor.js';
+import { conduct, publishRun } from '../src/conductor.js';
+import { handOver } from '../src/handover.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isAlive } from '../src/alive.js';
 import { createRun, loadRun, paths, saveRun } from '../src/store.js';
@@ -28,7 +29,7 @@ async function setup(t, scene = {}, { budget = 50, host = 'github', preview = 'v
   const tools = { claude: fake('claude.js'), gh: fake('gh.js'), vercel: fake('vercel.js'), env, worktrees: file('trees'), retryMs: 1, retryDelays: [1, 1] };
   const read = (name) => JSON.parse(fs.readFileSync(file(name), 'utf8'));
   return {
-    dir, said, go: (more = {}) => conduct(dir, { say: (m) => said.push(m), tools, input: { isTTY: false }, ...more }),
+    dir, said, tools, go: (more = {}) => conduct(dir, { say: (m) => said.push(m), tools, input: { isTTY: false }, ...more }),
     scene: (s) => fs.writeFileSync(file('scene.json'), JSON.stringify(s)),
     calls: () => fs.readFileSync(file('calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
     github: () => read('state.json'), vercel: () => read('vercel.json'), report: () => fs.readFileSync(paths(dir).report, 'utf8'),
@@ -48,7 +49,10 @@ test('one idea becomes a released product with a private preview', async (t) => 
   assert.ok(s.vercel().deploys.every((d) => !d.domain), 'nothing went to the public address');
   assert.equal(s.vercel().deploys.at(-1).files.includes('.ideamill'), false);
   const report = s.report();
-  assert.match(report, /ready/i);
+  assert.match(report, /^# Greeter: Ready\n/);
+  assert.ok(run.proof.visits >= 1);
+  assert.deepEqual(run.proof.steps.map((x) => x.id), ['M1', 'M2']);
+  assert.equal(run.verdict, 'Ready');
   assert.match(report, /Who is it for\?[\s\S]*Everyone/);
   assert.match(report, /Only you can open/);
   assert.match(report, /ideamill publish/);
@@ -78,7 +82,7 @@ test('serious bugs that will not go away stop the release, not the report', asyn
   assert.equal(run.check.passed, false);
   assert.equal(s.calls().filter((c) => c.role === 'tester').length, 3);
   assert.equal(s.github().releases.length, 0);
-  assert.match(s.report(), /not ready/i);
+  assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
   assert.match(s.report(), /Bug high 0/);
 });
 
@@ -89,10 +93,14 @@ test('what was found but not fixed is in the report', async (t) => {
   for (const words of [/\(medium\) security medium/, /\(low\) security low/, /review medium/]) assert.match(s.report(), words);
 });
 
-test('a tester that never opened the product does not count as a pass', async (t) => {
+test('a tester that never opened the product is tried once more, then the look counts as not done', async (t) => {
   const s = await setup(t, { lazyTester: true }, { host: 'local', preview: 'local' });
-  await assert.rejects(s.go(), /never opened/);
-  assert.equal(loadRun(s.dir).stage, 'check');
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.equal(s.calls().filter((c) => c.role === 'tester').length, 2);
+  assert.equal(run.release, undefined);
+  assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
+  assert.match(s.report(), /never opened/);
 });
 
 test('failing automated checks on GitHub stop the release', async (t) => {
@@ -101,22 +109,106 @@ test('failing automated checks on GitHub stop the release', async (t) => {
   fs.writeFileSync(state, JSON.stringify({ ...s.github(), runs: [{ status: 'completed', conclusion: 'failure' }] }));
   await s.go();
   assert.equal(s.github().releases.length, 0);
-  assert.match(s.report(), /not ready/i);
+  assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
 });
 
-test('running out of money pauses with a report, and a bigger limit carries on from there', async (t) => {
-  const s = await setup(t, { cost: 1 }, { budget: 9, host: 'local', preview: 'local' });
-  await assert.rejects(s.go(), /spending limit/);
-  const paused = loadRun(s.dir);
-  assert.ok(paused.spend.total <= 9);
-  assert.match(s.report(), /paused/i);
-  const before = s.calls().length;
-  const landed = paused.tickets.filter((x) => x.status === 'done').map((x) => x.id);
-  const run = await s.go({ options: { budget: 60 } });
+// Running out mid-build no longer pauses: a quarter is kept back, so the run finishes a smaller product.
+test('running out of money mid-build finishes a smaller product and says what was left out', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 8, host: 'local', preview: 'local' });
+  const run = await s.go();
   assert.equal(run.stage, 'done');
-  const after = s.calls().slice(before);
-  assert.ok(!after.some((c) => ['interviewer', 'decider', 'scout', 'planner'].includes(c.role)));
-  for (const id of landed) assert.ok(!after.some((c) => c.role === 'builder' && c.prompt.includes(`# ${id}:`)));
+  assert.equal(run.verdict, 'Works, with parts missing');
+  assert.equal(run.proof.steps.length, 2);
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'aside', D1: 'done' });
+  assert.equal(run.tickets[2].dropped, true);
+  assert.equal(run.tickets[0].cost, 1.5);
+  assert.ok(run.spend.total <= 8);
+  assert.match(s.report(), /## What is missing or was not checked\n\n[^#]*Not finished, not enough money: Add T3\n/);
+  assert.match(s.report(), /wider look by a customer was not done/);
+  assert.ok(!s.calls().some((c) => ['tester', 'security'].includes(c.role)));
+});
+
+test('the next-step command builds what was dropped, without redoing finished work', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 8, host: 'local', preview: 'local' });
+  await s.go();
+  const [, limit] = s.report().match(/^ideamill resume ".*" --retry --budget (\d+)$/m);
+  assert.ok(Number(limit) > 8);
+  const before = s.calls().length;
+  const run = await s.go({ options: { retry: true, budget: Number(limit) } });
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+  assert.ok(!run.tickets.some((x) => x.dropped));
+  const built = s.calls().slice(before).filter((c) => c.role === 'builder').map((c) => c.prompt.match(/^# (\w+):/m)[1]);
+  assert.deepEqual(built, ['T3']);
+});
+
+test('with too little for the wider look or the README, both are listed and the main job is still proved', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 5.2, host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(run.verdict, 'Works, with parts missing');
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'aside', T3: 'aside', D1: 'aside' });
+  assert.match(s.report(), /not enough money: Write the README\n/);
+  assert.match(s.report(), /wider look by a customer was not done/);
+  assert.ok(run.spend.total <= 5.2);
+});
+
+test('when only the wider look was unaffordable, the next step gives enough money for it', async (t) => {
+  const s = await setup(t, { cost: 0.5 }, { budget: 10, host: 'local', preview: 'local' });
+  const first = await s.go();
+  assert.deepEqual(statuses(first), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+  assert.equal(first.verdict, 'Works, with parts missing');
+  const [, limit] = s.report().match(/^ideamill resume ".*" --retry --budget (\d+)$/m);
+  assert.equal((await s.go({ options: { retry: true, budget: Number(limit) } })).verdict, 'Ready');
+});
+
+test('running out inside a ticket drops it and everything less valuable, not the run', async (t) => {
+  const s = await setup(t, { cost: 0.5, runsOut: 'T2' }, { budget: 8.5, host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'aside', T3: 'aside', D1: 'done' });
+  assert.deepEqual(run.tickets.map((x) => Boolean(x.dropped)), [false, true, true, false]);
+});
+
+test('when a barely tried product cannot be tried again for money, what security found is still listed', async (t) => {
+  const s = await setup(t, { lazyTester: true, security: ['high'], costs: { tester: 48.8 } }, { host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(s.calls().filter((c) => c.role === 'tester').length, 1);
+  assert.deepEqual(run.check.open.map((b) => b.title), ['security high']);
+  assert.equal(run.check.passed, false);
+  assert.match(s.report(), /security high/);
+  assert.match(s.report(), /wider look by a customer was not done\. There was not enough money/);
+});
+
+test('when one of the two in the wider look runs out, what the other found is still listed', async (t) => {
+  const s = await setup(t, { bugs: [['high']], costs: { security: 48 }, unfinished: 'security' }, { host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.deepEqual(run.check.open.map((b) => b.title), ['Bug high 0']);
+  assert.match(s.report(), /Bug high 0/);
+  assert.match(s.report(), /wider look by a customer was not done\. There was not enough money/);
+});
+
+test('features worked on together stay out of the last quarter, and none outlives a more valuable one', async (t) => {
+  const s = await setup(t, { cost: 0.5, greedy: ['T2', 'T3'], slowFor: 'T2' }, { budget: 16, host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'aside', T3: 'aside', D1: 'done' });
+  assert.ok(s.calls().some((c) => c.role === 'builder' && c.prompt.includes('# T3:')), 'T3 was worked on alongside');
+  const logs = paths(s.dir).log;
+  const spent = fs.readdirSync(logs).map((f) => JSON.parse(fs.readFileSync(path.join(logs, f), 'utf8')));
+  const ordinary = spent.filter((c) => !['prove', 'check', 'D1'].includes(c.label)).reduce((sum, c) => sum + c.cost, 0);
+  assert.ok(ordinary <= 12, `ordinary work used ${ordinary}`);
+  assert.ok(run.spend.total <= 16);
+});
+
+test('running out before the first version exists stops with a report, and a bigger limit carries on', async (t) => {
+  const s = await setup(t, { cost: 1 }, { budget: 5, host: 'local', preview: 'local' });
+  await assert.rejects(s.go(), /spending limit/);
+  assert.ok(loadRun(s.dir).spend.total <= 3.75, 'the last quarter is not for building');
+  assert.match(s.report(), /^# Greeter: Not working yet\n\nIt stopped early: The spending limit/);
+  const [, limit] = s.report().match(/^ideamill resume ".*" --budget (\d+)$/m);
+  const before = s.calls().length;
+  const run = await s.go({ options: { budget: Number(limit) } });
+  assert.equal(run.stage, 'done');
+  assert.ok(!s.calls().slice(before).some((c) => ['interviewer', 'decider', 'scout', 'planner'].includes(c.role)));
 });
 
 test('stopping mid-build saves everything, and carrying on lands each ticket once', async (t) => {
@@ -135,6 +227,34 @@ test('a bad plan is sent back once with what is wrong', async (t) => {
   const plans = s.calls().filter((c) => c.role === 'planner');
   assert.equal(plans.length, 2);
   assert.match(plans[1].prompt, /T9, which does not exist/);
+});
+
+test('the main job is saved as numbered steps and listed in the spec document', async (t) => {
+  const s = await setup(t, {}, { host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.deepEqual(loadRun(s.dir).mainJob, [
+    { id: 'M1', do: 'Open the page', see: 'A greeting' },
+    { id: 'M2', do: 'Type a name', see: 'It greets you by name' },
+  ]);
+  assert.deepEqual(run.tickets.filter((x) => x.kind !== 'docs').map((x) => x.main), [true, false, false]);
+  assert.match(fs.readFileSync(path.join(s.dir, 'docs/spec.md'), 'utf8'), /## Main job\n\n- M1: Open the page \(you see: A greeting\)\n- M2: Type a name \(you see: It greets you by name\)\n/);
+});
+
+test('a run saved before there was a main job resumes to the end, with no planner', async (t) => {
+  const s = await setup(t, { slow: 400 }, { host: 'local', preview: 'local' });
+  const stop = new AbortController();
+  await assert.rejects(s.go({ signal: stop.signal, say: (m) => m.startsWith('T2 started') && setTimeout(() => stop.abort(), 100) }), /Stopped/);
+  const old = loadRun(s.dir);
+  delete old.mainJob;
+  for (const x of old.tickets) delete x.main;
+  saveRun(old);
+  const before = s.calls().length;
+  s.scene({});
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.ok(!s.calls().slice(before).some((c) => c.role === 'planner'));
+  assert.deepEqual(run.mainJob, [{ id: 'M1', do: 'Open the product and try this', see: 'T1 works' }]);
+  assert.deepEqual(run.tickets.filter((x) => x.kind !== 'docs').map((x) => x.main), [true, false, false]);
 });
 
 test('if even the first version cannot be built it says so instead of shipping nothing', async (t) => {
@@ -181,7 +301,143 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     const run = await s.go();
     assert.equal(run.tickets.find((x) => x.id === 'T3').status, 'aside');
     assert.equal(s.github().releases.length, 0);
-    assert.match(s.report(), /^# Greeter: incomplete/);
+    assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
+  });
+
+  test('a main job that stays broken gets two repair rounds, then nothing is released or previewed', async (t) => {
+    const s = await setup(t, { proof: 'fail' });
+    const run = await s.go();
+    assert.deepEqual(run.tickets.filter((x) => x.id.startsWith('B')).map((x) => [x.id, x.main, x.severity, x.status]), [['B1', true, 'high', 'done'], ['B2', true, 'high', 'done']]);
+    assert.equal(s.calls().filter((c) => c.role === 'prover').length, 3);
+    assert.ok(!s.calls().some((c) => ['tester', 'writer'].includes(c.role)), 'no wider look and no docs');
+    assert.deepEqual([s.github().releases.length, s.vercel().deploys.length], [0, 0]);
+    assert.match(s.report(), /^# Greeter: Not working yet\n/);
+    assert.match(s.report(), /There is nothing to open yet/);
+    assert.match(s.report(), /M1[^\n]*A blank page # Greeter: Ready/);
+    assert.doesNotMatch(s.report(), /npm run preview|^# Greeter: Ready/m);
+  });
+
+  test('a main job fixed by the first repair is tested again by a new session and can be Ready', async (t) => {
+    const s = await setup(t, { proofs: ['fail'] });
+    const run = await s.go();
+    assert.deepEqual(run.tickets.filter((x) => x.id.startsWith('B')).map((x) => x.status), ['done']);
+    const roles = s.calls().map((c) => c.role);
+    assert.ok(roles.indexOf('prover', roles.indexOf('debugger')) > 0);
+    assert.equal(run.repairs, 0);
+    assert.equal(run.verdict, 'Ready');
+    assert.equal(s.github().releases.length, 1);
+  });
+
+  for (const unclear of ['novisit', 'missing', 'repeat', 'blank']) {
+    test(`a prover whose answer is unclear (${unclear}) is asked once more, and then nothing is Ready or repaired`, async (t) => {
+      const s = await setup(t, { proof: unclear }, { host: 'local', preview: 'local' });
+      const run = await s.go();
+      assert.equal(s.calls().filter((c) => c.role === 'prover').length, 2);
+      assert.ok(!run.tickets.some((x) => x.id.startsWith('B')));
+      assert.equal(run.proof, undefined);
+      assert.equal(run.release, undefined);
+      assert.match(s.report(), /^# Greeter: Not working yet\n/);
+    });
+  }
+
+  test('nothing lands after the last proof', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    const run = await s.go();
+    const roles = s.calls().map((c) => c.role);
+    assert.ok(roles.lastIndexOf('prover') > roles.indexOf('writer'), 'proved again after the docs');
+    assert.equal(run.proof?.tree, execFileSync('git', ['rev-parse', 'main^{tree}'], { cwd: s.dir, encoding: 'utf8' }).trim());
+  });
+
+  test('a run saved at the ship stage without a proof is checked before it is reported', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    const old = await s.go();
+    delete old.proof;
+    delete old.verdict;
+    old.stage = 'ship';
+    saveRun(old);
+    const before = s.calls().length;
+    const run = await s.go();
+    assert.ok(s.calls().slice(before).some((c) => c.role === 'prover'));
+    assert.equal(run.verdict, 'Ready');
+  });
+
+  test('publishing never deploys work that was not proved, only the proved version', async (t) => {
+    const s = await setup(t);
+    await s.go();
+    fs.writeFileSync(path.join(s.dir, 'unproved.txt'), 'later');
+    for (const args of [['add', 'unproved.txt'], ['-c', 'user.name=me', '-c', 'user.email=me@me', 'commit', '-qm', 'later']]) execFileSync('git', args, { cwd: s.dir });
+    await publishRun(s.dir, { tools: s.tools });
+    const last = s.vercel().deploys.at(-1);
+    assert.equal(last.domain, true);
+    assert.ok(last.files.includes('src') && !last.files.includes('unproved.txt'));
+  });
+
+  test('the main job is proved before any optional ticket starts, and if it cannot be, none is built', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    await s.go();
+    const calls = s.calls();
+    const first = calls.findIndex((c) => c.role === 'prover');
+    assert.ok(first >= 0 && first < calls.findIndex((c) => c.role === 'builder' && /# T[23]:/.test(c.prompt)));
+
+    const broken = await setup(t, { proof: 'fail' }, { host: 'local', preview: 'local' });
+    const run = await broken.go();
+    assert.ok(!broken.calls().some((c) => /^# T[23]:/m.test(c.prompt)));
+    assert.deepEqual([statuses(run).T2, statuses(run).T3], ['aside', 'aside']);
+    assert.match(broken.report(), /The main job does not work yet, so nothing was built on top of it\./);
+    assert.match(broken.report(), /M1 failed/);
+    assert.equal(fs.existsSync(path.join(broken.dir, '.ideamill/works')), false);
+  });
+
+  test('when later work breaks the main job for good, the last version that works is handed over, and retry carries on', async (t) => {
+    const s = await setup(t, { proofs: ['pass'], proof: 'fail' });
+    const run = await s.go();
+    const works = path.join(s.dir, '.ideamill/works');
+    assert.equal(run.verdict, 'Works, with parts missing');
+    assert.ok(fs.existsSync(path.join(works, 'src/app.js')));
+    assert.ok(!fs.existsSync(path.join(works, 'src/T2.js')) && !fs.existsSync(path.join(works, '.git')));
+    assert.ok(fs.existsSync(path.join(s.dir, 'src/T2.js')), 'the trunk is not rewritten');
+    const report = s.report();
+    assert.match(report, /^# Greeter: Works, with parts missing\n/);
+    assert.match(report, /## Removed from what you were given\n\n- Add T2\n- Add T3\n/);
+    assert.doesNotMatch(report.match(/## Built\n\n[^#]*/)[0], /Add T2/);
+    assert.equal(s.github().releases.length, 0);
+
+    // The stand-in lists the top of what it was given: the proved version has no T2 in src.
+    assert.equal(s.vercel().deploys.at(-1).what, 'product');
+    assert.deepEqual(s.vercel().deploys.at(-1).src.filter((f) => /^T[23]/.test(f)), []);
+    await publishRun(s.dir, { tools: s.tools });
+    assert.equal(s.vercel().deploys.at(-1).domain, true);
+    assert.deepEqual(s.vercel().deploys.at(-1).src.filter((f) => /^T[23]/.test(f)), []);
+
+    const before = s.calls().length;
+    s.scene({});
+    const again = await s.go({ options: { retry: true } });
+    assert.equal(again.verdict, 'Ready');
+    assert.ok(!s.calls().slice(before).some((c) => c.role === 'builder' && /^# T\d:/m.test(c.prompt)));
+    assert.ok(fs.existsSync(path.join(s.dir, 'src/T3.js')));
+    assert.equal(fs.existsSync(works), false);
+  });
+
+  test('the open command starts the copy, and handing over twice changes nothing', async (t) => {
+    const s = await setup(t, { proofs: ['pass'], proof: 'fail' }, { host: 'local', preview: 'local' });
+    await s.go();
+    const works = path.join(s.dir, '.ideamill/works');
+    assert.ok(s.report().includes(`cd "${works}" && npm install`));
+    const first = fs.readdirSync(works, { recursive: true }).sort();
+    const run = loadRun(s.dir);
+    await handOver(run);
+    await handOver(run);
+    assert.deepEqual(fs.readdirSync(works, { recursive: true }).sort(), first);
+  });
+
+  test('when the final version is proved there is no copy, and it is not proved twice', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    const run = await s.go();
+    assert.equal(fs.existsSync(path.join(s.dir, '.ideamill/works')), false);
+    assert.equal(run.works, undefined);
+    assert.equal(execFileSync('git', ['branch', '--list', '*/works'], { cwd: s.dir, encoding: 'utf8' }), '');
+    // Once before the optional tickets, once after them, once after the docs: never the same version again.
+    assert.equal(s.calls().filter((c) => c.role === 'prover').length, 3);
   });
 
   test('when a run ends, nobody is left working', async (t) => {
@@ -206,10 +462,94 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     assert.deepEqual(loadRun(s.dir).check.open, []);
   });
 
-  test('a run that is paused remembers why', async (t) => {
-    const s = await setup(t, { lazyTester: true }, { host: 'local', preview: 'local' });
+  const clockAt = (start) => {
+    const clock = { t: start, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } };
+    return clock;
+  };
+
+  test('an outage of several hours is ridden out and costs no ticket an attempt', async (t) => {
+    const s = await setup(t, { outage: 14 }, { host: 'local', preview: 'local' });
+    const run = await s.go({ tools: { ...s.tools, clock: clockAt(Date.UTC(2026, 11, 25)) } });
+    assert.equal(run.stage, 'done');
+    const ticket = run.tickets.find((x) => x.id === 'T2');
+    assert.deepEqual([ticket.status, ticket.attempts], ['done', 0]);
+    assert.ok(run.wait.used > 3 * 3_600_000);
+    assert.ok(s.said.some((m) => /^Waiting for Claude: Overloaded/.test(m)));
+  });
+
+  test('a run that used up its wait pauses with a plain reason, and resuming carries on', async (t) => {
+    const s = await setup(t, { limit: "You've hit your weekly limit" }, { host: 'local', preview: 'local' });
+    const tools = { ...s.tools, clock: clockAt(Date.UTC(2026, 11, 25)) };
+    await assert.rejects(s.go({ tools }), /24 hours/);
+    assert.match(loadRun(s.dir).paused, /24 hours[^]*weekly limit/);
+    assert.match(s.report(), /24 hours/);
+    s.scene({});
+    const run = await s.go({ tools });
+    assert.equal(run.stage, 'done');
+    assert.equal(run.wait.used, 0);
+  });
+
+  test('a writer that always fails leaves the page complete, with the verdict from the program', async (t) => {
+    const s = await setup(t, { writerFails: true }, { host: 'local', preview: 'local' });
+    const run = await s.go();
+    assert.equal(run.tickets.find((x) => x.id === 'D1').status, 'aside');
+    const report = s.report();
+    assert.ok(report.startsWith(`# Greeter: ${run.verdict}\n`));
+    for (const part of ['How to open it', 'What it does', 'What is missing or was not checked', 'What it cost', 'Next step']) assert.match(report, new RegExp(`\n## ${part}\n\n\\S`));
+    assert.match(report, /- Not finished: Write the README\n/);
+  });
+
+  test('when the wait runs out after the main job was proved, it is handed over and previewed with no more agents', async (t) => {
+    const s = await setup(t, { limit: "You've hit your weekly limit", limitFor: 'T2' });
+    await assert.rejects(s.go({ tools: { ...s.tools, clock: clockAt(Date.UTC(2026, 11, 25)) } }), /24 hours/);
+    const run = loadRun(s.dir);
+    assert.equal(run.stage, 'build');
+    assert.equal(run.verdict, 'Works, with parts missing');
+    const report = s.report();
+    assert.match(report, /^# Greeter: Works, with parts missing\n/);
+    assert.match(report, /## How to open it\n\nPreview: http:\/\/localhost:\d+/);
+    assert.ok(report.includes(`\`\`\`\nideamill resume "${s.dir}"\n\`\`\``));
+    assert.match(report, /Time spent waiting for Claude: 24 hours\./);
+    assert.ok(fs.existsSync(path.join(s.dir, '.ideamill/works/src/app.js')), 'T3 landed later, so there is a copy');
+    assert.equal(s.vercel().deploys.at(-1).what, 'product');
+    assert.ok(!s.calls().some((c) => ['tester', 'security', 'writer'].includes(c.role)));
+  });
+
+  test('other stops hand over the local copy and deploy nothing', async (t) => {
+    const s = await setup(t, { slow: 400 });
+    const stop = new AbortController();
+    await assert.rejects(s.go({ signal: stop.signal, say: (m) => m.startsWith('T2 started') && setTimeout(() => stop.abort(), 100) }), /Stopped/);
+    assert.equal(s.vercel().deploys.length, 0);
+    assert.match(s.report(), /^# Greeter: Works, with parts missing\n[^]*npm run preview/);
+  });
+
+  test('a sign-in problem shows the fix and then the command to resume', async (t) => {
+    const s = await setup(t, { signedOut: true }, { host: 'local', preview: 'local' });
     await assert.rejects(s.go());
-    assert.match(loadRun(s.dir).paused, /never opened/);
+    assert.ok(s.report().includes(`## Next step\n\nFirst, run \`claude\`, type \`/login\`. Then carry on:\n\n\`\`\`\nideamill resume "${s.dir}"\n\`\`\``));
+    assert.match(s.report(), /There is nothing to open yet/);
+  });
+
+  test('GitHub not answering about its checks, or failing to release, still ends with a report', async (t) => {
+    for (const [breaks, words, verdict] of [
+      [['run', 'list'], /did not answer, so this was not checked/, 'Works, with parts missing'],
+      [['release', 'create'], /release on GitHub could not be made/, 'Ready'],
+    ]) {
+      const s = await setup(t);
+      const gh = path.join(path.dirname(s.dir), 'gh.sh');
+      fs.writeFileSync(gh, `#!/bin/sh\nif [ "$1 $2" = "${breaks.join(' ')}" ]; then echo boom >&2; exit 1; fi\nexec "${fake('gh.js')}" "$@"\n`, { mode: 0o755 });
+      const run = await s.go({ tools: { ...s.tools, gh } });
+      assert.equal(run.stage, 'done');
+      assert.equal(run.verdict, verdict);
+      assert.equal(run.release, undefined);
+      assert.match(s.report(), words);
+    }
+  });
+
+  test('a run that is paused remembers why', async (t) => {
+    const s = await setup(t, { reviewOutage: true, slowReview: 1 }, { host: 'local', preview: 'local' });
+    await assert.rejects(s.go());
+    assert.match(loadRun(s.dir).paused, /signed out/);
     s.scene({});
     assert.equal((await s.go()).paused, undefined);
   });

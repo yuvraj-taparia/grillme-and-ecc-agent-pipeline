@@ -7,8 +7,10 @@ import { parseArgs } from 'node:util';
 import { conduct, publishRun } from './conductor.js';
 import { examine } from './doctor.js';
 import { showQuestion } from './grill.js';
-import { isReady } from './report.js';
+import { createNotifier } from './notify.js';
+import { READY } from './verdict.js';
 import { createRun, loadRun, paths, runningPid, saveAnswers } from './store.js';
+import { describeWait } from './waiting.js';
 import { money } from './words.js';
 
 const PROGRAM = path.join(path.dirname(fileURLToPath(import.meta.url)), '../bin/ideamill.js');
@@ -124,7 +126,7 @@ async function work(dir, options = {}) {
   for (const goodbye of ['SIGTERM', 'SIGHUP']) process.on(goodbye, () => stop.abort()); // SIGHUP: the terminal was closed
   const say = (text) => console.log(`${new Date().toTimeString().slice(0, 5)}  ${text}`);
   try {
-    await conduct(dir, { say, signal: stop.signal, options });
+    await conduct(dir, { say, notify: createNotifier(), signal: stop.signal, options });
     console.log(`\n${fs.readFileSync(paths(dir).report, 'utf8')}`);
   } catch (e) {
     throw new Error(`${e.message}\n\nEverything so far is saved. Carry on with:\n  ideamill resume "${dir}"`);
@@ -151,11 +153,12 @@ function status([dir = '.']) {
   const run = loadRun(dir);
   if (run.stage === 'done') return console.log(fs.readFileSync(paths(run.dir).report, 'utf8'));
   const pid = runningPid(run.dir);
-  const lines = [`${run.name ?? 'Your idea'}: ${run.stage}, ${pid ? 'running' : 'not running'}. Spent ${money(run.spend.total)} of ${money(run.options.budget)}.`];
+  const lines = [`${run.name ?? 'Your idea'}: ${run.stage}, ${pid ? 'running' : 'not running'}.${!pid && run.verdict ? ` ${run.verdict}.` : ''} Spent ${money(run.spend.total)} of ${money(run.options.budget)}.`];
   if (run.questions && !run.answers && !fs.existsSync(paths(run.dir).answers)) {
     const minutes = Math.max(0, Math.ceil((run.askUntil - Date.now()) / 60_000));
     lines.push('', `Questions for you. In ${minutes} minute(s) I decide what you have not answered.`, '', run.questions.map(showQuestion).join('\n\n'), '', `Answer with: ideamill answer "${run.dir}" Q1="yes" Q2="…"`);
   }
+  if (pid && run.wait?.since) lines.push('', describeWait(run.wait, Date.now()));
   const mark = { done: '✓', building: '…', aside: '✗', todo: ' ' };
   if (run.tickets.length) lines.push('', ...run.tickets.map((t) => ` ${mark[t.status]} ${t.id} ${t.title}`));
   if (!pid && run.paused) lines.push('', `It stopped because: ${run.paused}`);
@@ -193,7 +196,7 @@ async function publish([dir = '.']) {
   if (!run.vercel?.holding) throw new Error('There is no preview to publish. Set up Vercel with "vercel login", then make the product again or deploy it yourself.');
   if (!process.stdin.isTTY) throw new Error('Publishing makes this public, so it has to be run by a person in a terminal.');
   const name = path.basename(run.dir);
-  if (!isReady(run)) console.log('Careful: this product still has serious problems. See the report.');
+  if (run.verdict !== READY) console.log('Careful: this product is not Ready. See the report.');
   const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
   const typed = await ask.question(`This puts "${run.name}" on the public internet for everyone.\nType ${name} to go ahead: `);
   ask.close();

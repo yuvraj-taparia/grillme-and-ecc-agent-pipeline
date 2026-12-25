@@ -16,8 +16,16 @@ ideamill make "a page that splits a restaurant bill between friends"
 | Research | Scout | What competitors do well and badly, and what version one needs |
 | Plan | Planner | A spec, split into GitHub issues |
 | Build | Builders, reviewers, debugger | One pull request per issue, tests first, several at once |
-| Check | Customer, security reviewer | The finished product used in a real browser. Bugs go back to be fixed |
-| Ship | Writer | README, automated checks, a release, a private preview and a report |
+| Check | Prover, customer, security reviewer, writer | The main job performed in a real browser, bugs sent back to be fixed, the README, then the main job performed again |
+| Ship | No agents | Automated checks, a release if it is Ready, a private preview and a report |
+
+The report gives one of three verdicts, decided by the program:
+
+- **Ready:** the main job was performed on exactly this version, everything planned was built,
+  nothing serious is open, and the automated checks did not fail. Only this makes a release.
+- **Works, with parts missing:** the main job was performed, but something else fell short.
+- **Not working yet:** there is no proof that the latest version does the main job. No link is
+  offered.
 
 Agents do the work, but a program runs them, and it does not take their word for anything:
 
@@ -28,7 +36,13 @@ Agents do the work, but a program runs them, and it does not take their word for
   Reviewers are told about any old test or check setting that was touched.
 - It counts visits to the product, so a tester cannot claim to have tried it.
 - After three failures it sets a ticket aside, carries on, and says so in the report.
-- It stops at your spending limit, and saves after every step so it can carry on later.
+- It stays within your spending limit. A quarter is kept back for finishing and checking, so when
+  money runs short it leaves out the least valuable features and lists them. It saves after every
+  step, so it can carry on later.
+- If Claude is down or you reach a usage limit, it waits and carries on by itself, for at most
+  24 hours in total. A sign-in or billing problem stops it at once and says what to do.
+- A notification appears on your computer when it finishes, stops on a problem or has questions
+  for you (`osascript` on macOS, `notify-send` on Linux). Nothing is sent anywhere else.
 
 **It never makes your product public.** That takes `ideamill publish`, run by you, with a
 typed confirmation.
