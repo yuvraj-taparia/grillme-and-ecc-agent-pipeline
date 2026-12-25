@@ -98,7 +98,7 @@ export function createAgent({
     return result.structured_output;
   };
 
-  return {
+  const agent = {
     async call(roleName, task, { cwd = run.dir, label = '' } = {}) {
       const role = loadRole(roleName, { browser });
       for (let tries = 0; ; tries += 1) {
@@ -110,5 +110,16 @@ export function createAgent({
         }
       }
     },
+
+    /** For steps the run cannot go on without: one more try before giving up. */
+    async insist(...job) {
+      try {
+        return await agent.call(...job);
+      } catch (e) {
+        if (!(e instanceof AgentFailed)) throw e;
+        return agent.call(...job);
+      }
+    },
   };
+  return agent;
 }

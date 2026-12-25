@@ -1,0 +1,74 @@
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { safeEnv } from './proc.js';
+
+const listen = (server) =>
+  new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+  });
+
+async function freePort() {
+  const probe = net.createServer();
+  const port = await listen(probe);
+  await new Promise((ok) => probe.close(ok));
+  return port;
+}
+
+const connect = (port) => net.connect({ port, host: 'localhost', autoSelectFamily: true });
+
+/**
+ * Starts the built product and waits until its front page opens.
+ * `visits()` counts connections made through `url`, so a tester cannot claim to have looked when it did not.
+ */
+export async function serve({ cwd, signal, waitMs = 60_000 }) {
+  const port = await freePort();
+  const child = spawn('npm', ['run', 'preview'], {
+    cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...safeEnv(), PORT: String(port), CI: '1' },
+  });
+  let output = '';
+  let exited = false;
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => (output = (output + d).slice(-8000)));
+  child.on('error', (e) => ((output += e.message), (exited = true)));
+  child.on('exit', () => (exited = true));
+
+  let visits = 0;
+  const door = net.createServer((visitor) => {
+    visits += 1;
+    const product = connect(port);
+    const end = () => (visitor.destroy(), product.destroy());
+    visitor.on('error', end).on('close', end);
+    product.on('error', end).on('close', end);
+    visitor.pipe(product).pipe(visitor);
+  });
+
+  const stop = async () => {
+    door.close();
+    for (const how of ['SIGTERM', 'SIGKILL']) {
+      try {
+        process.kill(-child.pid, how);
+      } catch {
+        break;
+      }
+      await sleep(300);
+    }
+  };
+
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const page = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+    if (page?.ok) {
+      await page.body?.cancel();
+      break;
+    }
+    if (exited || Date.now() > deadline || signal?.aborted) {
+      await stop();
+      const why = page ? `The front page answered with error ${page.status}.` : exited ? '"npm run preview" stopped by itself.' : `Nothing answered on PORT=${port}.`;
+      throw new Error(`${why}\n${output}`);
+    }
+    await sleep(250);
+  }
+  const doorPort = await listen(door);
+  return { url: `http://localhost:${doorPort}/`, visits: () => visits, stop, output: () => output };
+}

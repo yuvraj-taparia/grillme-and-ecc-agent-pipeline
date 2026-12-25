@@ -3,14 +3,14 @@ import { RunStopped } from './errors.js';
 
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|_PAT$|AUTH/i;
 const LOGIN_IN_URL = /:\/\/[^/\s:@]*:[^/\s@]+@/;
-const GIT_REDIRECT = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR)$/;
+const REDIRECTS = /^(GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR)|NODE_TEST_CONTEXT)$/; // would point git or the tests somewhere else
 const MAX_OUTPUT = 8 * 1024 * 1024;
 
 const pick = (env, keep) => Object.fromEntries(Object.entries(env).filter(([k, v]) => keep(k, v)));
 
 const isSafe = (name, value) =>
   !SECRET_NAME.test(name) &&
-  !GIT_REDIRECT.test(name) &&
+  !REDIRECTS.test(name) &&
   !name.startsWith('CLAUDE') &&
   (/_PROXY$/i.test(name) || !LOGIN_IN_URL.test(value ?? ''));
 
@@ -26,6 +26,9 @@ export function agentEnv(env = process.env) {
     return /^(ANTHROPIC|CLAUDE)_/.test(k) || cloud?.test(k) || isSafe(k, v);
   });
 }
+
+/** Environment for commands that act as the owner, such as pushing to GitHub. Never used for agents or their code. */
+export const ownerEnv = (env = process.env) => pick(env, (k) => !REDIRECTS.test(k));
 
 /** Runs a command without a shell. Resolves with its result whatever the exit code. */
 export function run(cmd, args = [], { cwd, env = safeEnv(), input, timeoutMs = 10 * 60_000, signal } = {}) {
