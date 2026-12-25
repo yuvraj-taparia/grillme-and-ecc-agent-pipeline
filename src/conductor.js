@@ -10,10 +10,11 @@ import { buildMain, checkProduct } from './check.js';
 import { createGit } from './git.js';
 import { askQuestions, settle, waitForAnswers } from './grill.js';
 import { createHost } from './host.js';
-import { adoptMainJob, checkPlan, mainJobDoc, newTicket, numberSteps, toTickets } from './plan.js';
+import { adoptMainJob, checkPlan, mainJobDoc, numberSteps, toTickets } from './plan.js';
 import { deployPreview, publish } from './preview.js';
 import { readScripts, runChecks } from './gates.js';
-import { decisionsDoc, isReady, releaseNotes, researchDoc, writeReport } from './report.js';
+import { decisionsDoc, releaseNotes, researchDoc, writeReport } from './report.js';
+import { NOT_WORKING, READY, verdict } from './verdict.js';
 import { clearLeftovers } from './leftovers.js';
 import { serve } from './serve.js';
 import { loadRun, lockRun, paths, saveRun } from './store.js';
@@ -35,6 +36,7 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
     await clearLeftovers(run);
     const { retry, ...changes } = options;
     delete run.paused;
+    delete run.verdict;
     if (!run.mainJob && run.tickets.length) adoptMainJob(run);
     Object.assign(run.options, changes);
     if (retry) tryAgain(run);
@@ -47,6 +49,8 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
     ctx.fixtures = (cwd) => writeCi(run, cwd);
 
     try {
+      // Nothing is reported as shipped on a version nobody proved.
+      if (run.stage === 'ship' && (!run.proof || run.proof.tree !== (await git.trunkTree()))) run.stage = 'check';
       while (run.stage !== 'done') {
         say(`— ${run.stage} —`);
         await stages[run.stage](ctx);
@@ -55,10 +59,13 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
       }
     } catch (e) {
       run.paused = e.message;
+      await judge(run, gitFor(run)); // without the signal: after a stop it would refuse to run
       saveRun(run);
       writeReport(run, { paused: e.message });
       throw e;
     }
+    await judge(run, git);
+    saveRun(run);
     writeReport(run);
     return run;
   } finally {
@@ -66,7 +73,12 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
   }
 }
 
-const gitFor = (run, { signal, worktrees } = {}) =>
+/** A trunk that cannot be read has nothing proved on it. */
+async function judge(run, git) {
+  run.verdict = verdict(run, await git.trunkTree().catch(() => undefined));
+}
+
+const gitFor =(run, { signal, worktrees } = {}) =>
   createGit(run.dir, {
     signal,
     trunk: run.branch,
@@ -80,6 +92,9 @@ export async function publishRun(dir) {
   const run = loadRun(dir);
   const git = gitFor(run);
   try {
+    if (run.proof && run.proof.tree !== (await git.trunkTree())) {
+      throw new Error(`The latest work was never proved to work, so nothing was published. Try: ideamill resume "${run.dir}" --retry`);
+    }
     return await publish({ run, cwd: await buildMain({ run, git }, 'publish') });
   } finally {
     await git.forget('publish');
@@ -131,6 +146,9 @@ function tryAgain(run) {
   }
   if (order.indexOf(run.stage) > order.indexOf('build') || run.stage === 'done') run.stage = 'build';
   delete run.check;
+  delete run.checks;
+  delete run.unproved;
+  run.repairs = 0;
 }
 
 async function grill(ctx) {
@@ -200,24 +218,19 @@ async function build(ctx) {
 
 async function ship(ctx) {
   const { run, git, host, say } = ctx;
-  const existing = run.mode === 'improve';
-  if (!run.tickets.some((t) => t.id === 'D1')) {
-    const what = existing ? 'Bring the README and other docs up to date with what changed. Keep their style and leave the rest alone.' : 'Write the README for the finished product.';
-    run.tickets.push(newTicket({ id: 'D1', title: existing ? 'Update the docs' : 'Write the README', kind: 'docs', what, testThrough: 'reading it', criteria: ['Every command in it works'] }));
-    await host.openIssues(run.tickets);
-  }
-  await buildAll(ctx);
-  if (existing) return;
+  if (run.mode === 'improve') return;
 
   say('Waiting for the automated checks.');
   run.checks = await host.checks();
-  if (isReady(run) && !run.release) {
+  await judge(run, git);
+  if (run.verdict === READY && !run.release) {
     run.release = (await host.release(VERSION, releaseNotes(run))) ?? VERSION;
     say(`Released ${VERSION}.`);
   }
   saveRun(run);
 
   run.preview = { kind: 'local' };
+  if (run.verdict === NOT_WORKING) return; // no link to something that was never seen to work
   if (run.options.preview !== 'vercel') return;
   try {
     const cwd = await buildMain(ctx, 'preview');

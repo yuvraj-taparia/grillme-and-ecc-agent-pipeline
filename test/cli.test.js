@@ -74,7 +74,7 @@ describe('cli', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, r.stderr);
     assert.equal(loadRun(path.join(home, 'out')).idea, idea);
     assert.equal(fs.existsSync(path.join(home, 'pwned')), false);
-    assert.match(r.stdout, /ready/);
+    assert.match(r.stdout, /: Ready/);
   });
 
   test('--detach comes straight back, waits for answers, takes them, and finishes alone', async (t) => {
@@ -91,7 +91,7 @@ describe('cli', { concurrency: 4 }, () => {
     for (let i = 0; i < 400 && loadRun(dir).stage !== 'done'; i += 1) await sleep(200);
     assert.equal(loadRun(dir).decisions[0].answer, 'just my mum = really');
     while (runningPid(dir)) await sleep(50);
-    assert.match((await ideamill(['status', 'out'])).stdout, /ready/);
+    assert.match((await ideamill(['status', 'out'])).stdout, /: Ready/);
     assert.match(fs.readFileSync(paths(dir).output, 'utf8'), /T1 done/);
   });
 
@@ -100,6 +100,7 @@ describe('cli', { concurrency: 4 }, () => {
     const r = await ideamill(['make', 'greeting app', '--alone', '--local', '--no-preview', '--budget', '3', '--dir', 'out']);
     assert.equal(r.code, 1);
     assert.match(r.stderr, /spending limit[\s\S]*ideamill resume/);
+    assert.match((await ideamill(['status', 'out'])).stdout, /not running\. Not working yet\./);
     assert.equal((await ideamill(['resume', 'out', '--budget', '60', '--detach'])).code, 0);
     const dir = path.join(home, 'out');
     for (let i = 0; i < 400 && loadRun(dir).stage !== 'done'; i += 1) await sleep(200);

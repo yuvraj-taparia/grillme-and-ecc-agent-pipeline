@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { conduct, publishRun } from './conductor.js';
 import { examine } from './doctor.js';
 import { showQuestion } from './grill.js';
-import { isReady } from './report.js';
+import { READY } from './verdict.js';
 import { createRun, loadRun, paths, runningPid, saveAnswers } from './store.js';
 import { describeWait } from './waiting.js';
 import { money } from './words.js';
@@ -152,7 +152,7 @@ function status([dir = '.']) {
   const run = loadRun(dir);
   if (run.stage === 'done') return console.log(fs.readFileSync(paths(run.dir).report, 'utf8'));
   const pid = runningPid(run.dir);
-  const lines = [`${run.name ?? 'Your idea'}: ${run.stage}, ${pid ? 'running' : 'not running'}. Spent ${money(run.spend.total)} of ${money(run.options.budget)}.`];
+  const lines = [`${run.name ?? 'Your idea'}: ${run.stage}, ${pid ? 'running' : 'not running'}.${!pid && run.verdict ? ` ${run.verdict}.` : ''} Spent ${money(run.spend.total)} of ${money(run.options.budget)}.`];
   if (run.questions && !run.answers && !fs.existsSync(paths(run.dir).answers)) {
     const minutes = Math.max(0, Math.ceil((run.askUntil - Date.now()) / 60_000));
     lines.push('', `Questions for you. In ${minutes} minute(s) I decide what you have not answered.`, '', run.questions.map(showQuestion).join('\n\n'), '', `Answer with: ideamill answer "${run.dir}" Q1="yes" Q2="…"`);
@@ -195,7 +195,7 @@ async function publish([dir = '.']) {
   if (!run.vercel?.holding) throw new Error('There is no preview to publish. Set up Vercel with "vercel login", then make the product again or deploy it yourself.');
   if (!process.stdin.isTTY) throw new Error('Publishing makes this public, so it has to be run by a person in a terminal.');
   const name = path.basename(run.dir);
-  if (!isReady(run)) console.log('Careful: this product still has serious problems. See the report.');
+  if (run.verdict !== READY) console.log('Careful: this product is not Ready. See the report.');
   const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
   const typed = await ask.question(`This puts "${run.name}" on the public internet for everyone.\nType ${name} to go ahead: `);
   ask.close();

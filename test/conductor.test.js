@@ -1,10 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { conduct } from '../src/conductor.js';
+import { conduct, publishRun } from '../src/conductor.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isAlive } from '../src/alive.js';
 import { createRun, loadRun, paths, saveRun } from '../src/store.js';
@@ -48,7 +48,10 @@ test('one idea becomes a released product with a private preview', async (t) => 
   assert.ok(s.vercel().deploys.every((d) => !d.domain), 'nothing went to the public address');
   assert.equal(s.vercel().deploys.at(-1).files.includes('.ideamill'), false);
   const report = s.report();
-  assert.match(report, /ready/i);
+  assert.match(report, /^# Greeter: Ready\n/);
+  assert.ok(run.proof.visits >= 1);
+  assert.deepEqual(run.proof.steps.map((x) => x.id), ['M1', 'M2']);
+  assert.equal(run.verdict, 'Ready');
   assert.match(report, /Who is it for\?[\s\S]*Everyone/);
   assert.match(report, /Only you can open/);
   assert.match(report, /ideamill publish/);
@@ -78,7 +81,7 @@ test('serious bugs that will not go away stop the release, not the report', asyn
   assert.equal(run.check.passed, false);
   assert.equal(s.calls().filter((c) => c.role === 'tester').length, 3);
   assert.equal(s.github().releases.length, 0);
-  assert.match(s.report(), /not ready/i);
+  assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
   assert.match(s.report(), /Bug high 0/);
 });
 
@@ -89,10 +92,14 @@ test('what was found but not fixed is in the report', async (t) => {
   for (const words of [/\(medium\) security medium/, /\(low\) security low/, /review medium/]) assert.match(s.report(), words);
 });
 
-test('a tester that never opened the product does not count as a pass', async (t) => {
+test('a tester that never opened the product is tried once more, then the look counts as not done', async (t) => {
   const s = await setup(t, { lazyTester: true }, { host: 'local', preview: 'local' });
-  await assert.rejects(s.go(), /never opened/);
-  assert.equal(loadRun(s.dir).stage, 'check');
+  const run = await s.go();
+  assert.equal(run.stage, 'done');
+  assert.equal(s.calls().filter((c) => c.role === 'tester').length, 2);
+  assert.equal(run.release, undefined);
+  assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
+  assert.match(s.report(), /never opened/);
 });
 
 test('failing automated checks on GitHub stop the release', async (t) => {
@@ -101,7 +108,7 @@ test('failing automated checks on GitHub stop the release', async (t) => {
   fs.writeFileSync(state, JSON.stringify({ ...s.github(), runs: [{ status: 'completed', conclusion: 'failure' }] }));
   await s.go();
   assert.equal(s.github().releases.length, 0);
-  assert.match(s.report(), /not ready/i);
+  assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
 });
 
 test('running out of money pauses with a report, and a bigger limit carries on from there', async (t) => {
@@ -109,7 +116,7 @@ test('running out of money pauses with a report, and a bigger limit carries on f
   await assert.rejects(s.go(), /spending limit/);
   const paused = loadRun(s.dir);
   assert.ok(paused.spend.total <= 9);
-  assert.match(s.report(), /paused/i);
+  assert.match(s.report(), /It stopped early: The spending limit/);
   const before = s.calls().length;
   const landed = paused.tickets.filter((x) => x.status === 'done').map((x) => x.id);
   const run = await s.go({ options: { budget: 60 } });
@@ -209,7 +216,72 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     const run = await s.go();
     assert.equal(run.tickets.find((x) => x.id === 'T3').status, 'aside');
     assert.equal(s.github().releases.length, 0);
-    assert.match(s.report(), /^# Greeter: incomplete/);
+    assert.match(s.report(), /^# Greeter: Works, with parts missing\n/);
+  });
+
+  test('a main job that stays broken gets two repair rounds, then nothing is released or previewed', async (t) => {
+    const s = await setup(t, { proof: 'fail' });
+    const run = await s.go();
+    assert.deepEqual(run.tickets.filter((x) => x.id.startsWith('B')).map((x) => [x.id, x.main, x.severity, x.status]), [['B1', true, 'high', 'done'], ['B2', true, 'high', 'done']]);
+    assert.equal(s.calls().filter((c) => c.role === 'prover').length, 3);
+    assert.ok(!s.calls().some((c) => ['tester', 'writer'].includes(c.role)), 'no wider look and no docs');
+    assert.deepEqual([s.github().releases.length, s.vercel().deploys.length], [0, 0]);
+    assert.match(s.report(), /^# Greeter: Not working yet\n/);
+    assert.match(s.report(), /There is nothing to open yet/);
+    assert.match(s.report(), /M1[^\n]*A blank page # Greeter: Ready/);
+    assert.doesNotMatch(s.report(), /npm run preview|^# Greeter: Ready/m);
+  });
+
+  test('a main job fixed by the first repair is tested again by a new session and can be Ready', async (t) => {
+    const s = await setup(t, { proofs: ['fail'] });
+    const run = await s.go();
+    assert.deepEqual(run.tickets.filter((x) => x.id.startsWith('B')).map((x) => x.status), ['done']);
+    const roles = s.calls().map((c) => c.role);
+    assert.ok(roles.indexOf('prover', roles.indexOf('debugger')) > 0);
+    assert.equal(run.repairs, 0);
+    assert.equal(run.verdict, 'Ready');
+    assert.equal(s.github().releases.length, 1);
+  });
+
+  for (const unclear of ['novisit', 'missing', 'repeat', 'blank']) {
+    test(`a prover whose answer is unclear (${unclear}) is asked once more, and then nothing is Ready or repaired`, async (t) => {
+      const s = await setup(t, { proof: unclear }, { host: 'local', preview: 'local' });
+      const run = await s.go();
+      assert.equal(s.calls().filter((c) => c.role === 'prover').length, 2);
+      assert.ok(!run.tickets.some((x) => x.id.startsWith('B')));
+      assert.equal(run.proof, undefined);
+      assert.equal(run.release, undefined);
+      assert.match(s.report(), /^# Greeter: Not working yet\n/);
+    });
+  }
+
+  test('nothing lands after the last proof', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    const run = await s.go();
+    const roles = s.calls().map((c) => c.role);
+    assert.ok(roles.lastIndexOf('prover') > roles.indexOf('writer'), 'proved again after the docs');
+    assert.equal(run.proof?.tree, execFileSync('git', ['rev-parse', 'main^{tree}'], { cwd: s.dir, encoding: 'utf8' }).trim());
+  });
+
+  test('a run saved at the ship stage without a proof is checked before it is reported', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    const old = await s.go();
+    delete old.proof;
+    delete old.verdict;
+    old.stage = 'ship';
+    saveRun(old);
+    const before = s.calls().length;
+    const run = await s.go();
+    assert.ok(s.calls().slice(before).some((c) => c.role === 'prover'));
+    assert.equal(run.verdict, 'Ready');
+  });
+
+  test('work that was never proved cannot be published over a proved version', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    const run = await s.go();
+    run.proof.tree = 'an earlier version';
+    saveRun(run);
+    await assert.rejects(publishRun(s.dir), /never proved/);
   });
 
   test('when a run ends, nobody is left working', async (t) => {
@@ -262,9 +334,9 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
   });
 
   test('a run that is paused remembers why', async (t) => {
-    const s = await setup(t, { lazyTester: true }, { host: 'local', preview: 'local' });
+    const s = await setup(t, { reviewOutage: true, slowReview: 1 }, { host: 'local', preview: 'local' });
     await assert.rejects(s.go());
-    assert.match(loadRun(s.dir).paused, /never opened/);
+    assert.match(loadRun(s.dir).paused, /signed out/);
     s.scene({});
     assert.equal((await s.go()).paused, undefined);
   });

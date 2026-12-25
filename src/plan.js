@@ -1,7 +1,7 @@
 const MAX_TICKETS = 15;
 const MAX_STEPS = 7;
 
-const oneLine = (text) => text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+export const oneLine =(text) => text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 
 /** What is wrong with the main job, and with the tickets said to deliver it. */
 function checkMainJob({ main_job: steps, tickets }, { existing }) {

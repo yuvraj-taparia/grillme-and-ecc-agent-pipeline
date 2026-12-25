@@ -16,8 +16,16 @@ ideamill make "a page that splits a restaurant bill between friends"
 | Research | Scout | What competitors do well and badly, and what version one needs |
 | Plan | Planner | A spec, split into GitHub issues |
 | Build | Builders, reviewers, debugger | One pull request per issue, tests first, several at once |
-| Check | Customer, security reviewer | The finished product used in a real browser. Bugs go back to be fixed |
-| Ship | Writer | README, automated checks, a release, a private preview and a report |
+| Check | Prover, customer, security reviewer, writer | The main job performed in a real browser, bugs sent back to be fixed, the README, then the main job performed again |
+| Ship | No agents | Automated checks, a release if it is Ready, a private preview and a report |
+
+The report gives one of three verdicts, decided by the program:
+
+- **Ready:** the main job was performed on exactly this version, everything planned was built,
+  nothing serious is open, and the automated checks did not fail. Only this makes a release.
+- **Works, with parts missing:** the main job was performed, but something else fell short.
+- **Not working yet:** there is no proof that the latest version does the main job. No link is
+  offered.
 
 Agents do the work, but a program runs them, and it does not take their word for anything:
 

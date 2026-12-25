@@ -1,7 +1,7 @@
-import { AgentUnavailable } from './errors.js';
 import { buildAll } from './build.js';
 import { install, runChecks } from './gates.js';
 import { newTicket } from './plan.js';
+import { proveMain } from './prove.js';
 import { serve } from './serve.js';
 import { saveRun } from './store.js';
 import { together } from './together.js';
@@ -11,29 +11,67 @@ const MAX_LOOKS = 4;
 const MAX_WITHOUT_PROGRESS = 2;
 const TREE = 'check';
 
-/** Uses the finished product, turns what is wrong into tickets, has them fixed, and looks again. */
+/** Proves the main job, takes a wider look, writes the docs, and proves it again. Nothing lands after that. */
 export async function checkProduct(ctx) {
-  const { run, host, say } = ctx;
+  const { run } = ctx;
   run.check ??= { looks: [], open: [], passed: false };
+  delete run.checks; // whatever GitHub said was about an earlier version
+  if (!(await proveMain(ctx))) return; // no wider look or docs for something that does not work
+  await lookAndFix(ctx);
+  await writeDocs(ctx);
+  await proveMain(ctx);
+}
+
+/** Uses the finished product, turns what is wrong into tickets, has them fixed, and looks again. */
+async function lookAndFix(ctx) {
+  const { run, say } = ctx;
+  const serious = (bugs) => bugs.some((b) => b.severity === 'high') || run.tickets.some((t) => t.status === 'aside' && t.severity === 'high');
+  delete run.check.skipped;
   for (let stuck = 0; ; ) {
     await buildAll(ctx); // also finishes fixes that were under way when a run was stopped
-    const bugs = await look(ctx);
+    const { bugs, skipped } = await look(ctx);
+    if (skipped) {
+      // The security review still happened, so what it found is still fixed.
+      run.check.skipped = skipped;
+      const tickets = await raise(ctx, bugs);
+      await buildAll(ctx);
+      run.check.open = bugs.filter((_, i) => tickets[i].status !== 'done');
+      run.check.passed = !serious(run.check.open);
+      saveRun(run);
+      say('The wider look was not done.');
+      return;
+    }
     const before = run.check.looks.at(-1);
     run.check.looks.push(bugs.length);
     run.check.open = bugs;
     stuck = before !== undefined && bugs.length >= before ? stuck + 1 : 0;
-    const setAside = run.tickets.filter((t) => t.status === 'aside' && t.severity === 'high');
-    run.check.passed = !setAside.length && !bugs.some((b) => b.severity === 'high');
+    run.check.passed = !serious(bugs);
     saveRun(run);
     say(bugs.length ? `Look ${run.check.looks.length}: ${bugs.length} thing(s) to fix` : `Look ${run.check.looks.length}: nothing to fix`);
-    if (!bugs.length || stuck >= MAX_WITHOUT_PROGRESS || run.check.looks.length >= MAX_LOOKS) break;
-
-    const count = run.tickets.filter((t) => t.id.startsWith('B')).length;
-    const tickets = bugs.map((bug, i) => newTicket({ ...bug, id: `B${count + i + 1}` }));
-    run.tickets.push(...tickets);
-    saveRun(run);
-    await host.openIssues(tickets);
+    if (!bugs.length || stuck >= MAX_WITHOUT_PROGRESS || run.check.looks.length >= MAX_LOOKS) return;
+    await raise(ctx, bugs);
   }
+}
+
+async function raise({ run, host }, bugs) {
+  const count = run.tickets.filter((t) => t.id.startsWith('B')).length;
+  const tickets = bugs.map((bug, i) => newTicket({ ...bug, id: `B${count + i + 1}` }));
+  run.tickets.push(...tickets);
+  saveRun(run);
+  await host.openIssues(tickets);
+  return tickets;
+}
+
+async function writeDocs(ctx) {
+  const { run, host } = ctx;
+  if (!run.tickets.some((t) => t.id === 'D1')) {
+    const existing = run.mode === 'improve';
+    const what = existing ? 'Bring the README and other docs up to date with what changed. Keep their style and leave the rest alone.' : 'Write the README for the finished product.';
+    run.tickets.push(newTicket({ id: 'D1', title: existing ? 'Update the docs' : 'Write the README', kind: 'docs', what, testThrough: 'reading it', criteria: ['Every command in it works'] }));
+    saveRun(run);
+    await host.openIssues(run.tickets);
+  }
+  await buildAll(ctx);
 }
 
 /** The finished work, installed and built, in a folder of its own. */
@@ -57,22 +95,27 @@ async function look(ctx) {
     site = await serve({ cwd, signal });
   } catch (e) {
     if (e.halt) throw e; // being stopped is not a bug in the product
-    return [{ title: 'The product does not start', kind: 'fix', severity: 'high', what: e.message, testThrough: '`npm run preview`', criteria: ['It opens with `npm run preview`'] }];
+    return { bugs: [{ title: 'The product does not start', kind: 'fix', severity: 'high', what: e.message, testThrough: '`npm run preview`', criteria: ['It opens with `npm run preview`'] }] };
   }
   try {
     const where = hasPage ? `The product is running at ${site.url}` : 'The project is in this folder, installed and built.';
-    const [customer, security] = await together([
-      agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), { cwd, label: 'check' }),
+    const ask = () => agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), { cwd, label: 'check' });
+    let [customer, security] = await together([
+      ask(),
       agent.insist('security', `Review the whole product in this folder, not one change.\n\n${spec}`, { cwd, label: 'check' }),
     ]);
-    if (hasPage ? !site.visits() : customer.opened && customer.tried.length < 3) throw new AgentUnavailable(`The tester never opened the product or barely tried it, so nothing was checked. It said: ${customer.verdict}`);
-    if (!customer.opened) customer.bugs.push({ title: 'The product does not open', severity: 'high', shows_in_a_test: false, steps: ['Open it'], expected: 'It opens', actual: customer.verdict });
-    run.check.scores = customer.scores;
-    run.check.tried = customer.tried;
-    const bugs = [...customer.bugs.map(fromCustomer), ...security.findings.map(fromSecurity)];
+    const barelyTried = () => (hasPage ? !site.visits() : customer.opened && customer.tried.length < 3);
+    if (barelyTried()) customer = await ask();
+    const skipped = barelyTried() ? `The customer never opened the product or barely tried it. It said: ${customer.verdict}` : undefined;
+    if (!skipped) {
+      if (!customer.opened) customer.bugs.push({ title: 'The product does not open', severity: 'high', shows_in_a_test: false, steps: ['Open it'], expected: 'It opens', actual: customer.verdict });
+      run.check.scores = customer.scores;
+      run.check.tried = customer.tried;
+    }
+    const bugs = [...(skipped ? [] : customer.bugs.map(fromCustomer)), ...security.findings.map(fromSecurity)];
     const worthFixing = (b) => b.severity === 'high' || (b.severity === 'medium' && !b.sensitive);
     run.notes = bugs.filter((b) => !worthFixing(b)).map((b) => `(${b.severity}) ${b.title}`); // reported, never dropped
-    return bugs.filter(worthFixing);
+    return { bugs: bugs.filter(worthFixing), skipped };
   } finally {
     await site?.stop();
     await git.forget(TREE);

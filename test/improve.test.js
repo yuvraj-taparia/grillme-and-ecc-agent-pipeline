@@ -81,6 +81,8 @@ describe('improve', { concurrency: 4 }, () => {
     await s.go();
     const roles = s.calls().map((c) => c.role);
     assert.ok(roles.includes('user') && !roles.includes('tester'));
+    assert.ok(roles.includes('prover-cli') && !roles.includes('prover'));
+    assert.match(s.report(), /^# Greeter: Ready\n[\s\S]*visits could not be counted/);
   });
 
   test('a project with a web page goes to someone with a browser', async (t) => {

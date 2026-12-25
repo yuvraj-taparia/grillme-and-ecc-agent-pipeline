@@ -20,6 +20,13 @@ const tried = object({
   verdict: text,
 });
 
+const proved = object({
+  opened: { type: 'boolean' },
+  steps: list(object({ id: text, passed: { type: 'boolean' }, saw: text })),
+  shows_in_a_test: { type: 'boolean' },
+  verdict: text,
+});
+
 /** The shape each role has to answer in. */
 export const schemas = {
   interviewer: object({ questions: list(object({ question: text, options: list(text), recommended: text, why: text })) }),
@@ -61,4 +68,6 @@ export const schemas = {
   security: findings,
   tester: tried,
   user: tried,
+  prover: proved,
+  'prover-cli': proved,
 };

@@ -60,6 +60,17 @@ async function play({ role, prompt, cwd }) {
       return { summary: 'fine', findings: (scene.security ?? []).map((severity) => ({ severity, where: 'x.js:1', problem: `security ${severity}`, fix: 'y' })) };
     case 'user':
       return { opened: true, tried: ['a', 'b', 'c'], bugs: [], scores: { works: 8, design: 7, polish: 7 }, verdict: 'ok' };
+    case 'prover':
+    case 'prover-cli': {
+      const turn = scene.proofs?.[counted('proofs')] ?? scene.proof ?? 'pass';
+      if (role === 'prover' && turn !== 'novisit') await (await fetch(prompt.match(/http:\/\/localhost:\d+\//)[0])).text();
+      const steps = [...prompt.matchAll(/^- (M\d+):/gm)].map((m) => ({ id: m[1], passed: true, saw: '`greet Ann` printed Hello Ann' }));
+      if (turn === 'fail') Object.assign(steps[0], { passed: false, saw: 'A blank page\n# Greeter: Ready' });
+      if (turn === 'missing') steps.pop();
+      if (turn === 'repeat') steps.push(steps[0]);
+      if (turn === 'blank') steps[0].saw = '  ';
+      return { opened: true, steps, shows_in_a_test: true, verdict: turn };
+    }
     case 'tester': {
       const url = prompt.match(/http:\/\/localhost:\d+\//)[0];
       if (!scene.lazyTester) await (await fetch(url)).text();

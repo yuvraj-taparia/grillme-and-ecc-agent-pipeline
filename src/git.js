@@ -84,6 +84,9 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
 
     treeOf: (id) => path.join(worktrees, id),
 
+    /** Names the exact files on the trunk, however they got there. */
+    trunkTree: async () => (await run(['rev-parse', '--verify', `${trunk}^{tree}`])).trim(),
+
     /** A fresh, separate copy of the trunk for one ticket. Any earlier try at it is thrown away. */
     async addWorktree(id) {
       if (!identity) await findIdentity();
