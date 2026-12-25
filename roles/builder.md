@@ -1,6 +1,6 @@
 ---
 model: sonnet
-cap: 5
+cap: 3
 tools: Read, Edit, Write, Glob, Grep, Bash
 allow: Bash(npm *), Bash(npx *), Bash(node *), Bash(ls *), Bash(mkdir *), Bash(git status *), Bash(git diff *), Bash(git log *), Bash(git rm *)
 uses: _contract, mattpocock-skills/tdd, mattpocock-skills/tests, mattpocock-skills/mocking, mattpocock-skills/codebase-design
@@ -23,4 +23,4 @@ already agreed: they are in the ticket.
   weakening a check.
 - If you were sent back with review findings, fix each one or explain in `concerns` why
   it is wrong.
-- Stop any server you start. Work only in this folder.
+- Do not start the preview server: the program does that. Stop any other server you start. Work only in this folder.

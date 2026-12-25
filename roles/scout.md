@@ -1,6 +1,6 @@
 ---
 model: sonnet
-cap: 2
+cap: 1.5
 tools: WebSearch, WebFetch
 allow: WebSearch, WebFetch
 ---

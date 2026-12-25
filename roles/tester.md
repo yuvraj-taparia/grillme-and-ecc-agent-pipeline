@@ -1,6 +1,6 @@
 ---
 model: sonnet
-cap: 3
+cap: 2
 allow: mcp__playwright
 mcp: playwright
 uses: ecc/gan-evaluator

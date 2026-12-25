@@ -33,10 +33,11 @@ export function createRun(dir, idea, options, mode = 'new') {
       mode,
       idea,
       options,
-      branch: mode === 'improve' ? `ideamill/${stamp}` : 'main',
+      branch: mode === 'improve' ? `ideamill-${stamp}/result` : 'main',
       stage: mode === 'improve' ? 'prepare' : 'grill',
       spend: { total: 0, unconfirmed: 0 },
       calls: 0,
+      holds: {},
       tickets: [],
       decisions: [],
       notes: [],
@@ -48,11 +49,12 @@ export function createRun(dir, idea, options, mode = 'new') {
   return run;
 }
 
+/** Makes room for a new run if the last one is over, or never got as far as starting work. */
 function putAwayFinishedRun(dir) {
   const { root, state } = paths(dir);
   if (!fs.existsSync(state)) return;
   const last = loadRun(dir);
-  if (last.stage !== 'done') return;
+  if (!['done', 'prepare'].includes(last.stage) || runningPid(dir)) return;
   const shelf = path.join(root, 'past', last.id);
   fs.mkdirSync(shelf, { recursive: true });
   for (const name of fs.readdirSync(root)) if (name !== 'past') fs.renameSync(path.join(root, name), path.join(shelf, name));

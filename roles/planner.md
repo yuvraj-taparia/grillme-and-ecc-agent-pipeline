@@ -1,6 +1,6 @@
 ---
 model: opus
-cap: 3
+cap: 2
 tools: Read, Glob, Grep
 allow: Read, Glob, Grep
 uses: _contract, mattpocock-skills/to-tickets, mattpocock-skills/codebase-design

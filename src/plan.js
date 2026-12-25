@@ -35,7 +35,12 @@ export function checkPlan({ tickets }, { existing = false } = {}) {
   return stuck.length ? [`These tickets wait for each other: ${stuck.join(', ')}.`] : [];
 }
 
-export const newTicket = (fields) => ({ blockedBy: [], sensitive: false, status: 'todo', attempts: 0, collisions: 0, history: [], notes: [], ...fields });
+const firstLine = (text) => (text ?? '').trim().split('\n')[0].trim().slice(0, 200).trim();
+
+export const newTicket = (fields) => ({
+  blockedBy: [], sensitive: false, status: 'todo', attempts: 0, collisions: 0, history: [], notes: [], ...fields,
+  title: firstLine(fields.title) || firstLine(fields.what) || fields.id, // GitHub refuses empty and very long titles
+});
 
 export const toTickets = ({ tickets }, { existing = false } = {}) =>
   tickets.map((t, i) =>

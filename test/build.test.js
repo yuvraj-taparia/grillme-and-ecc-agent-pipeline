@@ -20,7 +20,7 @@ const piece = (id, value = id) => ({
 const done = { summary: 'did it', concerns: [] };
 const good = ({ cwd, label }) => (write(cwd, piece(label)), done);
 
-async function setup(t, tickets, team, { host: kind = 'local', gh } = {}) {
+async function setup(t, tickets, team, { host: kind = 'local', gh, keep = () => {} } = {}) {
   const home = tmp(t);
   const dir = path.join(home, 'app');
   const run = createRun(dir, 'idea', { hostName: 'app' });
@@ -33,6 +33,7 @@ async function setup(t, tickets, team, { host: kind = 'local', gh } = {}) {
   const said = [];
   const ctx = { run, agent, git, say: (m) => said.push(m), parallel: 3 };
   ctx.host = createHost(kind, { ...ctx, ...gh, retryMs: 1 });
+  keep({ ctx, run });
   await ctx.host.prepare();
   const roles = (id) => agent.calls.filter((c) => c.label === id).map((c) => c.role).filter((r) => r !== 'reviewer');
   return { home, dir, run, git, agent, ctx, said, roles, build: () => buildAll(ctx), state: () => Object.fromEntries(run.tickets.map((x) => [x.id, x.status])) };
@@ -76,7 +77,25 @@ test('serious review findings go back to the builder; small ones are kept as not
   assert.match(s.run.tickets[0].notes.join(), /naming/);
 });
 
-test('sensitive tickets also get a security review', async (t) => {
+  test('reviewers are told which old tests and check settings were touched', async (t) => {
+    const s = await setup(t, [ticket('T2'), ticket('T3')], {
+      builder: (c) => { if (c.label === 'T2') write(c.cwd, { 'src/app.test.js': `${PRODUCT['src/app.test.js']}// more\n`, 'eslint.config.js': 'export default [];\n' }); return good(c); },
+    });
+    await s.build();
+    const jobs = (id) => s.agent.calls.filter((c) => c.role === 'reviewer' && c.label === id).map((c) => c.task).join();
+    assert.match(jobs('T2'), /changed[^]*src\/app\.test\.js[^]*eslint\.config\.js|changed[^]*eslint\.config\.js[^]*src\/app\.test\.js/);
+    assert.doesNotMatch(jobs('T3'), /app\.test\.js/);
+  });
+
+  test('a collision settled by keeping what was already there is settled', async (t) => {
+    const note = ({ cwd, label }) => (write(cwd, { 'NOTES.md': `${label}\n` }), done);
+    const s = await setup(t, [ticket('T2', { kind: 'chore' }), ticket('T3', { kind: 'chore' })], { builder: note, debugger: note });
+    await s.build();
+    assert.deepEqual(s.state(), { T2: 'done', T3: 'done' });
+    assert.deepEqual(s.run.tickets.map((x) => x.collisions).sort(), [0, 1]);
+  });
+
+  test('sensitive tickets also get a security review', async (t) => {
   const s = await setup(t, [ticket('T2', { sensitive: true }), ticket('T3')]);
   await s.build();
   assert.deepEqual(s.agent.calls.filter((c) => c.role === 'security').map((c) => c.label), ['T2']);
@@ -227,4 +246,20 @@ test('on GitHub: the automated checks are waited for', async (t) => {
   hub.set({ runs: [] });
   assert.equal(await s.ctx.host.checks(), 'none');
 });
+  test('on GitHub: a first push that was refused is tried again', async (t) => {
+    const hub = github(t);
+    hub.set({ refusePush: true });
+    await assert.rejects(setup(t, [], {}, { host: 'github', gh: hub.gh, keep: (s) => (hub.kept = s) }), /push/i);
+    await hub.kept.ctx.host.prepare();
+    await hub.kept.ctx.host.sync();
+    assert.equal(hub.kept.run.repo.name, 'me/app');
+  });
+
+  test('on GitHub: a release that already exists is not made twice', async (t) => {
+    const hub = github(t);
+    const s = await setup(t, [], {}, { host: 'github', gh: hub.gh });
+    const url = await s.ctx.host.release('v0.1.0', 'notes');
+    assert.equal(await s.ctx.host.release('v0.1.0', 'notes'), url);
+    assert.equal(hub.state().releases.length, 1);
+  });
 });

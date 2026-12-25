@@ -19,6 +19,7 @@ const HELP = `ideamill: one idea in, a finished web app out.
   ideamill improve "your goal"     Improve the npm project in this folder, on a new branch
   ideamill status [folder]         See how it is going, and any questions for you
   ideamill answer [folder] Q1="…"  Answer its questions while it runs on its own
+  ideamill stop [folder]           Stop a run in the background. Nothing is lost
   ideamill resume [folder]         Carry on after a stop
   ideamill publish [folder]        Make the product public (only ever done by you)
   ideamill doctor                  Check what is installed
@@ -30,11 +31,16 @@ Options for make, improve and resume
   --detach          Run in the background
   --parallel 3      How many builders at once
   --model opus      Use one model for the whole team
-  --dir folder      Where it goes (make) or which project (improve)
-  --idea-file file  Read the idea or goal from a file
-  --local           Do not use GitHub
+  --local           Keep everything on this computer: no GitHub, no preview link
   --no-preview      Do not put up a preview link
-  --retry           With resume: try again what was set aside
+
+Only for make and improve
+  --dir folder      Where it goes, or which project to improve
+  --name name       A name for the folder and the repository
+  --idea-file file  Read the idea or goal from a file
+
+Only for resume
+  --retry           Try again what was set aside
 `;
 
 const FLAGS = {
@@ -92,16 +98,17 @@ async function start(mode, words, flags) {
     hostName: slug(path.basename(dir)),
     host: github ? 'github' : 'local',
     ci: has.github.workflows,
-    preview: mode === 'new' && !flags['no-preview'] && has.vercel.ok ? 'vercel' : 'local',
+    preview: mode === 'new' && !flags.local && !flags['no-preview'] && has.vercel.ok ? 'vercel' : 'local',
   });
   createRun(dir, idea || 'Find what would most improve this project for the people who use it, and do it.', settings, mode);
   console.log(`Working in ${dir}`);
-  console.log(`Limit: ${money(settings.budget)}. ${github ? 'A private GitHub repository will be created.' : 'Everything stays on this computer.'}`);
+  const leaves = [github && 'a private GitHub repository', settings.preview === 'vercel' && 'a private preview on Vercel'].filter(Boolean);
+  console.log(`Limit: about ${money(settings.budget)}. ${leaves.length ? `It will make ${leaves.join(' and ')}.` : 'Everything stays on this computer.'}`);
   return flags.detach ? detach(dir) : work(dir);
 }
 
-function detach(dir, options = {}) {
-  const extra = Object.entries(options).filter(([, v]) => v !== undefined).flatMap(([k, v]) => (v === true ? [`--${k}`] : [`--${k}`, String(v)]));
+function detach(dir, flags = {}) {
+  const extra = Object.entries(flags).filter(([name]) => name !== 'detach').flatMap(([k, v]) => (v === true ? [`--${k}`] : [`--${k}`, String(v)]));
   const log = fs.openSync(paths(dir).output, 'a');
   spawn(process.execPath, [PROGRAM, 'resume', dir, ...extra], { detached: true, stdio: ['ignore', log, log] }).unref();
   console.log(`Running in the background.\n  ideamill status "${dir}"`);
@@ -114,7 +121,7 @@ async function work(dir, options = {}) {
     console.log('\nStopping. Everything so far is saved. Press Ctrl-C again to quit at once.');
     stop.abort();
   });
-  process.on('SIGTERM', () => stop.abort());
+  for (const goodbye of ['SIGTERM', 'SIGHUP']) process.on(goodbye, () => stop.abort()); // SIGHUP: the terminal was closed
   const say = (text) => console.log(`${new Date().toTimeString().slice(0, 5)}  ${text}`);
   try {
     await conduct(dir, { say, signal: stop.signal, options });
@@ -127,12 +134,17 @@ async function work(dir, options = {}) {
 function resume([dir = '.'], flags) {
   const run = loadRun(dir);
   if (run.stage === 'done' && !flags.retry) throw new Error('That run is finished. Use --retry to try again what was set aside.');
+  for (const name of ['dir', 'name', 'idea-file']) if (flags[name]) throw new Error(`--${name} cannot be changed once a run has started.`);
+  if (flags.local && run.repo) throw new Error(`This run already uses ${run.repo.url}, so --local cannot apply.`);
   const options = { retry: flags.retry || undefined };
+  if (flags.local) options.host = 'local';
+  if (flags.local || flags['no-preview']) options.preview = 'local';
+  if (flags.alone || flags.wait !== undefined) options.waitMinutes = flags.alone ? 0 : numberFlag(flags, 'wait');
   if (flags.budget !== undefined) options.budget = numberFlag(flags, 'budget');
   if (flags.parallel !== undefined) options.parallel = Math.max(1, Math.floor(numberFlag(flags, 'parallel')));
   if (flags.model) options.model = flags.model;
   if (runningPid(run.dir)) throw new Error('That run is already going. See it with "ideamill status".');
-  return flags.detach ? detach(run.dir, options) : work(run.dir, options);
+  return flags.detach ? detach(run.dir, flags) : work(run.dir, options);
 }
 
 function status([dir = '.']) {
@@ -146,8 +158,17 @@ function status([dir = '.']) {
   }
   const mark = { done: '✓', building: '…', aside: '✗', todo: ' ' };
   if (run.tickets.length) lines.push('', ...run.tickets.map((t) => ` ${mark[t.status]} ${t.id} ${t.title}`));
+  if (!pid && run.paused) lines.push('', `It stopped because: ${run.paused}`);
   if (!pid) lines.push('', `Carry on with: ideamill resume "${run.dir}"`);
   console.log(lines.join('\n'));
+}
+
+function stop([dir = '.']) {
+  const run = loadRun(dir);
+  const pid = runningPid(run.dir);
+  if (!pid) throw new Error('That run is not running.');
+  process.kill(pid, 'SIGTERM');
+  console.log(`Stopping. Carry on later with: ideamill resume "${run.dir}"`);
 }
 
 function answer(words) {
@@ -177,7 +198,8 @@ async function publish([dir = '.']) {
   const typed = await ask.question(`This puts "${run.name}" on the public internet for everyone.\nType ${name} to go ahead: `);
   ask.close();
   if (typed.trim() !== name) return console.log('Nothing was published.');
-  console.log(`Public now: ${await publishRun(run.dir)}`);
+  const { url, access } = await publishRun(run.dir);
+  console.log(access === 'private' ? `It is up at ${url}, but visitors are asked to sign in. Turn off Deployment Protection for production in the project settings on Vercel.` : `Public now: ${url}`);
 }
 
 async function doctor() {
@@ -189,7 +211,7 @@ async function doctor() {
 const commands = {
   make: (words, flags) => start('new', words, flags),
   improve: (words, flags) => start('improve', words, flags),
-  resume, status, answer, publish, doctor,
+  resume, stop, status, answer, publish, doctor,
 };
 
 export async function main(argv) {

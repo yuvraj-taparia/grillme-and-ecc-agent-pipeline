@@ -22,14 +22,15 @@ ideamill make "a page that splits a restaurant bill between friends"
 Agents do the work, but a program runs them, and it does not take their word for anything:
 
 - It runs the types, lint, tests and build itself before anything goes in.
-- It takes each change back out and re-runs the new tests. If they still pass, they prove
-  nothing, and the work goes back.
-- Skipped or deleted tests, weakened scripts and committed secrets are refused.
+- For every feature and bug fix, it takes the change back out and re-runs the new tests. If
+  they still pass, they prove nothing, and the work goes back.
+- Skipped, removed or deleted tests, changed scripts and committed secrets are refused.
+  Reviewers are told about any old test or check setting that was touched.
 - It counts visits to the product, so a tester cannot claim to have tried it.
 - After three failures it sets a ticket aside, carries on, and says so in the report.
 - It stops at your spending limit, and saves after every step so it can carry on later.
 
-**It never makes anything public.** That takes `ideamill publish`, run by you, with a
+**It never makes your product public.** That takes `ideamill publish`, run by you, with a
 typed confirmation.
 
 ## Setting up
@@ -63,12 +64,13 @@ ideamill make "your idea"              # asks its questions here, then gets on w
 ideamill make "your idea" --detach     # runs in the background
 ideamill status my-idea                # how it is going, and any questions for you
 ideamill answer my-idea Q1="yes" Q2="only for teams"
+ideamill stop my-idea                  # stop a run in the background
 ideamill resume my-idea --budget 50    # carry on after a stop
 ideamill publish my-idea               # make it public
 ```
 
-Handy options: `--budget 30` (dollars), `--alone` (ask nothing), `--local` (no GitHub),
-`--model opus` (one model for everyone). `ideamill` on its own lists them all.
+Handy options: `--budget 30` (dollars), `--alone` (ask nothing), `--local` (nothing leaves your
+computer), `--model opus` (one model for everyone). `ideamill` on its own lists them all.
 
 ### Improving something you already have
 
@@ -77,17 +79,20 @@ cd my-project && ideamill improve "make it faster on phones"
 ```
 
 It works on a new branch and leaves yours alone, including files you have not committed.
-The project needs npm and a `test` script that passes. Leave the goal out and it finds its
-own.
+The project needs npm, a `test` script that passes, and to be the top folder of its git
+repository. Leave the goal out and it finds its own.
 
 ## Good to know
 
-- **Cost.** The default limit is $30. With a Claude subscription it counts toward your
-  usage instead of being billed.
-- **What agents can touch.** Each one gets only the tools its job needs and cannot write
-  files outside its own folder, or push, merge or deploy. GitHub and Vercel tokens are
-  hidden from it. Builders do run code they wrote, as you, on your computer, so this is a
-  strong fence but not a sealed box. For that, run it in a container or a spare account.
+- **Cost.** The default limit is about $30; the last session can run slightly over. With a
+  Claude subscription it counts toward your usage instead of being billed. A small page
+  with five tickets used about $8 in a real run.
+- **What agents can touch.** Each one gets only the tools its job needs, and is refused
+  when it tries to write files outside its own folder, push, merge or deploy. Tokens in your
+  environment are hidden, and tools are pointed away from saved GitHub and Vercel sign-ins.
+  But builders run code they wrote, as you, on your computer, and code that went looking
+  could still find those files. This is a fence, not a sealed box. For a sealed box, run it
+  in a container.
 - **The preview link.** Vercel makes the first deploy of any new project public. So a blank
   page goes first, and your product only goes up as a preview after it. ideamill then opens
   the link as a stranger would, and the report says whether it is really private.

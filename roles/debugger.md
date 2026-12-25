@@ -1,6 +1,6 @@
 ---
 model: opus
-cap: 5
+cap: 3
 tools: Read, Edit, Write, Glob, Grep, Bash
 allow: Bash(npm *), Bash(npx *), Bash(node *), Bash(ls *), Bash(mkdir *), Bash(git status *), Bash(git diff *), Bash(git log *), Bash(git rm *)
 uses: _contract, mattpocock-skills/diagnosing-bugs, mattpocock-skills/tdd

@@ -45,3 +45,9 @@ test('an existing project needs no scaffold, and nothing has to wait for the fir
   assert.match(checkPlan(plan(ticket('T1')), { existing: true }).join(), /already exists/);
   assert.deepEqual(frontier(toTickets(existing, { existing: true })).map((t) => t.id), ['T1', 'T2']);
 });
+
+test('titles are kept to one short line, and never empty', () => {
+  const [a, b] = toTickets(plan(ticket('T1', [], { title: `${'long '.repeat(100)}\nmore` }), ticket('T2', [], { title: ' ', what: 'Show the total\nand more' })));
+  assert.ok(a.title.length <= 200 && !a.title.includes('\n'));
+  assert.equal(b.title, 'Show the total');
+});

@@ -1,6 +1,6 @@
 ---
 model: sonnet
-cap: 2
+cap: 1.5
 tools: Read, Glob, Grep, Bash
 allow: Bash(node *), Bash(npm run *), Bash(npm test *), Bash(ls *), Bash(cat *), Bash(mkdir *)
 ---

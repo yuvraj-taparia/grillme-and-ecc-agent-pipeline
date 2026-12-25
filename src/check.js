@@ -4,6 +4,7 @@ import { install, runChecks } from './gates.js';
 import { newTicket } from './plan.js';
 import { serve } from './serve.js';
 import { saveRun } from './store.js';
+import { together } from './together.js';
 import { data } from './words.js';
 
 const MAX_LOOKS = 4;
@@ -50,16 +51,17 @@ async function look(ctx) {
   const known = run.tickets.filter((t) => t.severity && t.status === 'aside').map((t) => `- ${t.title}`);
   const spec = data('spec', run.spec);
   const knownText = known.length ? `Known, so do not report these again:\n${known.join('\n')}` : '';
-  const hasPage = Boolean(run.locked.preview);
+  const hasPage = run.mode === 'improve' ? run.hasPage : true;
   let site;
   if (hasPage) try {
     site = await serve({ cwd, signal });
   } catch (e) {
+    if (e.halt) throw e; // being stopped is not a bug in the product
     return [{ title: 'The product does not start', kind: 'fix', severity: 'high', what: e.message, testThrough: '`npm run preview`', criteria: ['It opens with `npm run preview`'] }];
   }
   try {
     const where = hasPage ? `The product is running at ${site.url}` : 'The project is in this folder, installed and built.';
-    const [customer, security] = await Promise.all([
+    const [customer, security] = await together([
       agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), { cwd, label: 'check' }),
       agent.insist('security', `Review the whole product in this folder, not one change.\n\n${spec}`, { cwd, label: 'check' }),
     ]);
@@ -73,7 +75,7 @@ async function look(ctx) {
     return bugs.filter(worthFixing);
   } finally {
     await site?.stop();
-    await git.removeWorktree(TREE);
+    await git.forget(TREE);
   }
 }
 

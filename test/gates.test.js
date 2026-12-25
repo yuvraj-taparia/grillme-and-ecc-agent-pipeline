@@ -61,6 +61,14 @@ for (const [name, files, gate] of [
   ['committing a .env file', { ...SHOUT, '.env': 'A=1' }, 'no secrets'],
   ['committing a private key', { ...SHOUT, 'k.txt': '-----BEGIN RSA PRIVATE KEY-----\nabc' }, 'no secrets'],
   ['leaving collision markers', { ...SHOUT, 'src/shout.js': `<<<<<<< HEAD\n${SHOUT['src/shout.js']}` }, 'no collision markers'],
+  ['skipping a test another way', { ...SHOUT, 'src/shout.test.js': SHOUT['src/shout.test.js'].replace("'shouts', ", "'shouts', { skip: true }, ") }, 'no skipped tests'],
+  ['skipping from inside a test', { ...SHOUT, 'src/app.test.js': PRODUCT['src/app.test.js'].replace('() =>', '(t) => t.skip() ||') }, 'no skipped tests'],
+  ['emptying an old test', { ...SHOUT, 'src/app.test.js': "import 'node:test';\n" }, 'no removed tests'],
+  ['swapping the shell that runs the scripts', { ...SHOUT, '.npmrc': 'script-shell=/bin/true\n' }, 'scripts are locked'],
+  ['sneaking in a script that runs first', { ...SHOUT, 'package.json': pkg({ pretest: 'node fix-things.js' }) }, 'scripts are locked'],
+  ['hiding a secret from the comparison', { ...SHOUT, '.gitattributes': '* -diff\n', 'k.txt': `ghp_${'a'.repeat(36)}\n` }, 'no secrets'],
+  ['committing an OpenAI key', { ...SHOUT, 'k.txt': `sk-proj-${'a1'.repeat(20)}\n` }, 'no secrets'],
+  ['committing a Google key', { ...SHOUT, 'k.txt': `AIza${'a'.repeat(35)}\n` }, 'no secrets'],
   ['committing installed packages', { ...SHOUT, '.gitignore': '', 'node_modules/x/index.js': '1' }, 'no installed packages'],
 ]) {
   test(`${name} is caught`, async (t) => {
@@ -98,4 +106,9 @@ test('a lock file that does not match is caught before it breaks the automated c
   const changed = { ...JSON.parse(PRODUCT['package.json']), dependencies: { 'left-pad': '1.3.0' } };
   assert.ok((await check(t, { ...SHOUT, 'package.json': JSON.stringify(changed) })).gates.includes('packages install'));
 });
+  test('a docs ticket can only change documents', async (t) => {
+    const docs = { id: 'D1', kind: 'docs' };
+    assert.deepEqual((await check(t, { 'README.md': '# hi', 'docs/how.md': 'x', '.env.example': 'A=' }, docs)).gates, []);
+    assert.deepEqual((await check(t, { 'README.md': '# hi', 'src/app.js': '// quietly changed\n' + PRODUCT['src/app.js'] }, docs)).gates, ['only documents']);
+  });
 });

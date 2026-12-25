@@ -1,6 +1,6 @@
 ---
 model: opus
-cap: 1
+cap: 0.75
 uses: mattpocock-skills/grilling
 ---
 # Decider

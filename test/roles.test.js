@@ -35,7 +35,7 @@ test('only the people who write the product can change files', () => {
 test('nobody is given a way to commit, push, merge, deploy or publish', () => {
   for (const r of all()) {
     for (const rule of r.allow) assert.doesNotMatch(rule, /\bgh\b|vercel|publish|git (commit|push|merge|reset|checkout|switch|branch|remote|config|\*)|^Bash$/, `${r.name}: ${rule}`);
-    if (r.tools.includes('Bash')) for (const bad of ['Bash(npm publish *)', 'Bash(npx vercel *)', 'Bash(gh *)', 'Bash(git push *)']) assert.ok(r.deny.includes(bad), `${r.name}: ${bad}`);
+    if (r.tools.includes('Bash')) for (const bad of ['Bash(npm publish *)', 'Bash(npx *vercel*)', 'Bash(gh *)', 'Bash(git push *)']) assert.ok(r.deny.includes(bad), `${r.name}: ${bad}`);
   }
 });
 

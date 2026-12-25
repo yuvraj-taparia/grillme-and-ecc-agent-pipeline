@@ -1,6 +1,6 @@
 ---
 model: opus
-cap: 1
+cap: 0.75
 tools: Read, Glob, Grep
 allow: Read, Glob, Grep
 uses: mattpocock-skills/grilling

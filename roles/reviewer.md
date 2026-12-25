@@ -1,6 +1,6 @@
 ---
 model: sonnet
-cap: 1.5
+cap: 0.75
 tools: Read, Glob, Grep, Bash
 allow: Bash(git diff *), Bash(git log *), Bash(git show *)
 uses: mattpocock-skills/code-review, ecc/silent-failure-hunter

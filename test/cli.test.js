@@ -111,7 +111,7 @@ describe('cli', { concurrency: 4 }, () => {
   test('publishing needs a person to type the name', async (t) => {
     const { home, ideamill } = setup(t);
     const deploys = () => JSON.parse(fs.readFileSync(path.join(home, 'vercel.json'), 'utf8')).deploys;
-    assert.equal((await ideamill(['make', 'greeting app', '--alone', '--local', '--dir', 'out'])).code, 0);
+    assert.equal((await ideamill(['make', 'greeting app', '--alone', '--dir', 'out'])).code, 0);
     const before = deploys().length;
     assert.ok(before >= 2);
     const r = await ideamill(['publish', 'out'], { input: 'out\n' });
@@ -127,5 +127,33 @@ describe('cli', { concurrency: 4 }, () => {
       assert.equal(r.code, 1);
       assert.match(r.stderr, /from inside a run/);
     }
+  });
+  test('--local means nothing leaves this computer', async (t) => {
+    const { home, ideamill } = setup(t);
+    const r = await ideamill(['make', 'greeting app', '--alone', '--local', '--dir', 'out']);
+    assert.match(r.stdout, /Everything stays on this computer/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'vercel.json'), 'utf8')).deploys, []);
+    const open = await setup(t, { scene: { cost: 40 } }).ideamill(['make', 'greeting app', '--alone', '--dir', 'out']);
+    assert.match(open.stdout, /private GitHub repository[^]*private preview on Vercel/);
+  });
+
+  test('resume takes the options it says it takes, and refuses the rest', async (t) => {
+    const { home, ideamill } = setup(t, { scene: { cost: 1 } });
+    await ideamill(['make', 'greeting app', '--alone', '--budget', '3', '--dir', 'out']);
+    assert.match((await ideamill(['resume', 'out', '--name', 'x'])).stderr, /--name/);
+    assert.equal((await ideamill(['resume', 'out', '--local', '--budget', '60'])).code, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'vercel.json'), 'utf8')).deploys, []);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8')).log.filter((l) => l.startsWith('repo create')).length, 0);
+  });
+
+  test('a run in the background can be stopped, and says why it is not running', async (t) => {
+    const { home, ideamill } = setup(t);
+    await ideamill(['make', 'greeting app', '--detach', '--local', '--dir', 'out']);
+    const dir = path.join(home, 'out');
+    for (let i = 0; i < 100 && !loadRun(dir).questions; i += 1) await sleep(100);
+    assert.equal((await ideamill(['stop', 'out'])).code, 0);
+    for (let i = 0; i < 100 && runningPid(dir); i += 1) await sleep(100);
+    assert.match((await ideamill(['status', 'out'])).stdout, /not running[^]*Stopped/);
+    assert.match((await ideamill(['stop', 'out'])).stderr, /not running/);
   });
 });

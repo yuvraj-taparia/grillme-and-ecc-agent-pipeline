@@ -9,8 +9,8 @@ const rolesDir = path.join(root, 'roles');
 // Refused even where a broader rule, such as "npx *", would let it through.
 const NEVER = [
   'gh', 'git push', 'git commit', 'git remote', 'git config', 'npm publish', 'npm login', 'npm token', 'npm unpublish',
-  'vercel', 'npx vercel', 'npx wrangler', 'npx netlify', 'npx firebase', 'npx surge', 'npx gh-pages',
-].map((command) => `Bash(${command} *)`);
+  'vercel', 'claude',
+].map((command) => `Bash(${command} *)`).concat(['vercel', 'wrangler', 'netlify', 'firebase', 'surge', 'gh-pages', 'claude-code'].map((tool) => `Bash(npx *${tool}*)`));
 
 const playwright = (browser) => ({
   mcpServers: {

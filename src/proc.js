@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import { RunStopped } from './errors.js';
 
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|_PAT$|AUTH/i;
@@ -14,8 +16,12 @@ const isSafe = (name, value) =>
   !name.startsWith('CLAUDE') &&
   (/_PROXY$/i.test(name) || !LOGIN_IN_URL.test(value ?? ''));
 
+// Where gh and vercel would find a saved sign-in; pointed at nothing. The flag stops ideamill from starting itself.
+const NOWHERE = path.join(os.tmpdir(), 'ideamill-no-sign-ins');
+const FENCE = { IDEAMILL_INSIDE: '1', GH_CONFIG_DIR: NOWHERE, XDG_DATA_HOME: NOWHERE };
+
 /** Environment for code the agents wrote: no secrets of any kind. */
-export const safeEnv = (env = process.env) => pick(env, isSafe);
+export const safeEnv = (env = process.env) => ({ ...pick(env, isSafe), ...FENCE });
 
 /** Environment for an agent: its own Claude sign-in, but nothing that can publish. */
 export function agentEnv(env = process.env) {
@@ -25,17 +31,18 @@ export function agentEnv(env = process.env) {
     if (k === 'CLAUDECODE') return false; // set inside Claude Code; would make a nested call refuse to start
     return /^(ANTHROPIC|CLAUDE)_/.test(k) || cloud?.test(k) || isSafe(k, v);
   });
-  return { ...kept, IDEAMILL_INSIDE: '1' }; // so an agent working on ideamill cannot start a run of its own
+  return { ...kept, ...FENCE };
 }
 
 /** Environment for commands that act as the owner, such as pushing to GitHub. Never used for agents or their code. */
 export const ownerEnv = (env = process.env) => pick(env, (k) => !REDIRECTS.test(k));
 
 /** Runs a command without a shell. Resolves with its result whatever the exit code. */
-export function run(cmd, args = [], { cwd, env = safeEnv(), input, timeoutMs = 10 * 60_000, signal } = {}) {
+export function run(cmd, args = [], { cwd, env = safeEnv(), input, timeoutMs = 10 * 60_000, signal, onStart = () => {} } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new RunStopped());
     const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    if (child.pid) onStart(child.pid);
     let stdout = '';
     let stderr = '';
     let timedOut = false;

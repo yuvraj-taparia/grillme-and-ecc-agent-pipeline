@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ownerEnv, run as exec } from './proc.js';
 import { saveRun } from './store.js';
-import { branchOf } from './git.js';
 
 export const NEEDS_HUMAN = 'needs-human';
 
@@ -40,6 +39,7 @@ function githubHost({ run, git, signal, ghBin = 'gh', env = ownerEnv(), retryMs 
     async prepare() {
       if (run.repo) return host.sync();
       if (!(await git.run(['remote'])).split('\n').includes('origin')) await create();
+      if (!(await remote(['ls-remote', '--heads', 'origin', 'main'])).trim()) await remote(['push', '-q', '-u', 'origin', 'main']);
       const { nameWithOwner, url } = JSON.parse(await gh(['repo', 'view', '--json', 'nameWithOwner,url']));
       run.repo = { name: nameWithOwner, url };
       saveRun(run);
@@ -68,7 +68,7 @@ function githubHost({ run, git, signal, ghBin = 'gh', env = ownerEnv(), retryMs 
     },
 
     async land(ticket, title, body) {
-      const branch = branchOf(ticket.id);
+      const branch = git.branchOf(ticket.id);
       // Only the finished result is pushed, so nothing from a failed attempt ever leaves this computer.
       const commit = await git.squash(ticket.id, title, body);
       await remote(['push', '-q', '--force', 'origin', `${commit}:refs/heads/${branch}`]);
@@ -108,7 +108,11 @@ function githubHost({ run, git, signal, ghBin = 'gh', env = ownerEnv(), retryMs 
       return 'failed';
     },
 
-    release: (tag, notes) => gh(['release', 'create', tag, '--target', 'main', '--title', tag, '--notes-file', '-'], notes),
+    async release(tag, notes) {
+      const made = await attempt(['release', 'view', tag, '--json', 'url']);
+      if (made.code === 0) return JSON.parse(made.stdout).url;
+      return gh(['release', 'create', tag, '--target', 'main', '--title', tag, '--notes-file', '-'], notes);
+    },
   };
 
   async function create() {

@@ -3,13 +3,17 @@ import path from 'node:path';
 import { run as exec } from './proc.js';
 
 // Agents write files in these repositories, so nothing in them may run by itself or change who commits.
-const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'core.fsmonitor=false'];
-
-export const branchOf = (id) => `ticket/${id}`;
+// The owner's own settings must not change what the commands below do, either.
+const SAFE = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'commit.gpgsign=false', 'tag.gpgsign=false', 'log.showSignature=false', 'merge.ff=true']
+  .flatMap((setting) => ['-c', setting]);
+// Shows every change, whatever a .gitattributes file or a custom diff tool would hide.
+const PLAIN = ['--text', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames'];
 
 /** `trunk` is the branch finished tickets land on. */
 export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run' } = {}) {
   let identity = null;
+  // Named after the run, so it can never be a branch the owner made.
+  const branchOf = (id) => `ideamill-${runId}/${id}`;
 
   async function raw(args, { cwd = dir, env } = {}) {
     return exec('git', [...SAFE, ...(identity ?? []), ...args], { cwd, env, signal });
@@ -30,14 +34,21 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
     dir,
     trunk,
     run,
+    branchOf,
 
     /** The line that shows a ticket has landed. It names the run, because every run has a T1. */
     mark: (id) => `Ticket: ${id} (${runId})`,
 
-    /** Starts the trunk from what the owner has committed. Returns the branch they are on. */
+    /** Whether the folder is the top of its repository, or null if it is not in one. */
+    async isTop() {
+      const top = await raw(['rev-parse', '--show-toplevel']);
+      return top.code === 0 ? fs.realpathSync(top.stdout.trim()) === fs.realpathSync(dir) : null;
+    },
+
+    /** Starts the trunk from what the owner has committed by now. Returns the branch they are on. */
     async startTrunk() {
       if ((await raw(['rev-parse', '-q', '--verify', 'HEAD'])).code !== 0) return null;
-      if ((await raw(['rev-parse', '-q', '--verify', `refs/heads/${trunk}`])).code !== 0) await run(['branch', trunk]);
+      await run(['branch', '-f', trunk]);
       return (await run(['branch', '--show-current'])).trim() || (await run(['rev-parse', '--short', 'HEAD'])).trim();
     },
 
@@ -65,7 +76,8 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
     async commitAll(cwd, message) {
       if (!identity) await findIdentity();
       await run(['add', '-A'], { cwd });
-      if ((await raw(['diff', '--cached', '--quiet'], { cwd })).code === 0) return false;
+      const merging = (await raw(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd })).code === 0;
+      if (!merging && (await raw(['diff', '--cached', '--quiet'], { cwd })).code === 0) return false;
       await run(['commit', '-q', '-m', message], { cwd });
       return true;
     },
@@ -77,7 +89,7 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
       if (!identity) await findIdentity();
       const tree = git.treeOf(id);
       await git.removeWorktree(id);
-      await run(['worktree', 'add', '-q', '-B', branchOf(id), tree, trunk]);
+      await run(['worktree', 'add', '-q', '-f', '-B', branchOf(id), tree, trunk]);
       return tree;
     },
 
@@ -93,13 +105,12 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
       const tree = git.treeOf(id);
       await raw(['worktree', 'remove', '--force', tree]);
       fs.rmSync(tree, { recursive: true, force: true });
-      await raw(['worktree', 'prune']);
     },
 
     /** Brings a ticket's folder up to date with the trunk. On a collision the markers are left in the files. */
     async updateFromTrunk(cwd) {
       if ((await raw(['merge-base', '--is-ancestor', trunk, 'HEAD'], { cwd })).code === 0) return { moved: false, conflicts: [] };
-      const merge = await raw(['merge', '-q', '--no-edit', trunk], { cwd });
+      const merge = await raw(['merge', '-q', '--no-ff', '--no-edit', trunk], { cwd });
       if (merge.code === 0) return { moved: true, conflicts: [] };
       const conflicts = (await run(['diff', '--name-only', '--diff-filter=U'], { cwd })).trim().split('\n').filter(Boolean);
       if (!conflicts.length) throw new Error(`git merge failed: ${(merge.stderr || merge.stdout).trim()}`);
@@ -129,15 +140,22 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
 
     /** What a folder changed compared with where it left the trunk. */
     async changes(cwd) {
-      const out = await run(['diff', '--name-status', '--no-renames', '-z', `${trunk}...HEAD`], { cwd });
+      const out = await run(['diff', '--name-status', ...PLAIN, '-z', `${trunk}...HEAD`], { cwd });
       const parts = out.split('\0').filter(Boolean);
       return Array.from({ length: parts.length / 2 }, (_, i) => ({ status: parts[i * 2], file: parts[i * 2 + 1] }));
     },
 
     async addedLines(cwd, files) {
       if (!files.length) return [];
-      const out = await run(['diff', '-U0', '--no-renames', '--no-color', `${trunk}...HEAD`, '--', ...files], { cwd });
+      const out = await run(['diff', '-U0', ...PLAIN, `${trunk}...HEAD`, '--', ...files], { cwd });
       return out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++ ')).map((l) => l.slice(1));
+    },
+
+    /** A file as it was on the trunk when this folder left it, or '' if it was not there. */
+    async before(cwd, file) {
+      const base = (await run(['merge-base', trunk, 'HEAD'], { cwd })).trim();
+      const r = await raw(['show', `${base}:${file}`], { cwd });
+      return r.code === 0 ? r.stdout : '';
     },
 
     /** Throws away anything not committed, but keeps ignored files such as installed packages. */

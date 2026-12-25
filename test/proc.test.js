@@ -10,12 +10,13 @@ test('product code never sees tokens or logged-in database addresses', () => {
     PATH: '/bin', HOME: '/h', GH_TOKEN: 'a', VERCEL_TOKEN: 'b', MY_API_KEY: 'c', ANTHROPIC_API_KEY: 'd',
     DATABASE_URL: 'postgres://me:pw@db/x', HTTPS_PROXY: 'http://u:p@proxy:1', SSH_AUTH_SOCK: '/s', GIT_DIR: '/g',
   });
-  assert.deepEqual(Object.keys(env).sort(), ['HOME', 'HTTPS_PROXY', 'PATH']);
+  assert.deepEqual(Object.keys(env).sort(), ['GH_CONFIG_DIR', 'HOME', 'HTTPS_PROXY', 'IDEAMILL_INSIDE', 'PATH', 'XDG_DATA_HOME']);
+  for (const place of [env.GH_CONFIG_DIR, env.XDG_DATA_HOME]) assert.ok(!place.startsWith('/h'), 'saved sign-ins are not where tools look');
 });
 
 test('agents keep their own Claude sign-in but no GitHub or Vercel tokens', () => {
   const env = agentEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'd', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDECODE: '1', GH_TOKEN: 'a', VERCEL_TOKEN: 'b' });
-  assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'IDEAMILL_INSIDE', 'PATH']);
+  assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'GH_CONFIG_DIR', 'IDEAMILL_INSIDE', 'PATH', 'XDG_DATA_HOME']);
 });
 
 test('returns output and exit code, and passes stdin through', async () => {

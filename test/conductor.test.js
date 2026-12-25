@@ -1,10 +1,13 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { conduct } from '../src/conductor.js';
-import { createRun, loadRun, paths } from '../src/store.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { isAlive } from '../src/alive.js';
+import { createRun, loadRun, paths, saveRun } from '../src/store.js';
 import { fake, here, tmp } from './helpers.js';
 
 /** The whole machine, with stand-ins for claude, gh and vercel. `scene` changes how the team behaves. */
@@ -149,4 +152,65 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
   assert.deepEqual(fs.readdirSync(path.join(s.dir, '.github/workflows')), ['ci.yml']);
   assert.match(s.report(), /Not finished[\s\S]*T2|Add T2/);
 });
+  test('sessions left behind by a crash are stopped and paid for', async (t) => {
+    const s = await setup(t, {}, { host: 'local', preview: 'local' });
+    const child = spawn('/bin/sh', ['-c', `sleep 60 # ${path.join(s.dir, '.ideamill/prompts/builder.md')}`], { detached: true, stdio: 'ignore' });
+    const bystander = spawn('/bin/sh', ['-c', 'sleep 60 # something else'], { detached: true, stdio: 'ignore' });
+    t.after(() => { for (const c of [child, bystander]) try { process.kill(-c.pid, 'SIGKILL'); } catch { /* gone */ } });
+    const run = loadRun(s.dir);
+    run.holds = { 3: { cap: 5, pid: child.pid }, 4: { cap: 2, pid: bystander.pid } };
+    saveRun(run);
+    const done = await s.go();
+    assert.equal(isAlive(child.pid), false);
+    assert.equal(isAlive(bystander.pid), true);
+    assert.ok(done.spend.total >= 7);
+    assert.equal(done.spend.unconfirmed, 7);
+    assert.deepEqual(done.holds, {});
+  });
+
+  test('a call under way is on record, so a crash cannot hide what it cost', async (t) => {
+    const s = await setup(t, { slow: 1500 }, { host: 'local', preview: 'local' });
+    let during;
+    await s.go({ say: (m) => m.startsWith('T2 started') && setTimeout(() => (during = loadRun(s.dir).holds), 700) });
+    assert.ok(Object.values(during).length >= 1);
+    assert.ok(Object.values(during).every((h) => h.cap > 0 && h.pid > 0));
+  });
+
+  test('missing features mean incomplete: no release, and the report says so', async (t) => {
+    const s = await setup(t, { alwaysBroken: 'T3' });
+    const run = await s.go();
+    assert.equal(run.tickets.find((x) => x.id === 'T3').status, 'aside');
+    assert.equal(s.github().releases.length, 0);
+    assert.match(s.report(), /^# Greeter: incomplete/);
+  });
+
+  test('when a run ends, nobody is left working', async (t) => {
+    const s = await setup(t, { slowReview: 1200, reviewOutage: true }, { host: 'local', preview: 'local' });
+    await assert.rejects(s.go(), /not available/);
+    const calls = loadRun(s.dir).calls;
+    assert.deepEqual(loadRun(s.dir).holds, {});
+    await sleep(1500);
+    assert.equal(loadRun(s.dir).calls, calls);
+  });
+
+  test('stopping while the product starts up is not reported as a bug', async (t) => {
+    const s = await setup(t, { slowStart: true }, { host: 'local', preview: 'local' });
+    const starting = path.join(path.dirname(s.dir), 'scene.json.starting');
+    const stop = new AbortController();
+    const say = (m) => {
+      if (!m.includes('— check')) return;
+      fs.rmSync(starting, { force: true }); // left by the first ticket's own check
+      const timer = setInterval(() => fs.existsSync(starting) && (clearInterval(timer), stop.abort()), 20);
+    };
+    await assert.rejects(s.go({ signal: stop.signal, say }), /Stopped/);
+    assert.deepEqual(loadRun(s.dir).check.open, []);
+  });
+
+  test('a run that is paused remembers why', async (t) => {
+    const s = await setup(t, { lazyTester: true }, { host: 'local', preview: 'local' });
+    await assert.rejects(s.go());
+    assert.match(loadRun(s.dir).paused, /never opened/);
+    s.scene({});
+    assert.equal((await s.go()).paused, undefined);
+  });
 });

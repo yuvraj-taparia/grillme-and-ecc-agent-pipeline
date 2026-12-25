@@ -14,6 +14,8 @@ import { checkPlan, newTicket, toTickets } from './plan.js';
 import { deployPreview, publish } from './preview.js';
 import { readScripts, runChecks } from './gates.js';
 import { decisionsDoc, isReady, releaseNotes, researchDoc, writeReport } from './report.js';
+import { clearLeftovers } from './leftovers.js';
+import { serve } from './serve.js';
 import { loadRun, lockRun, paths, saveRun } from './store.js';
 import { agentEnv, ownerEnv } from './proc.js';
 import { data, listDecisions } from './words.js';
@@ -30,7 +32,9 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
   const unlock = lockRun(dir);
   try {
     const run = loadRun(dir);
+    await clearLeftovers(run);
     const { retry, ...changes } = options;
+    delete run.paused;
     Object.assign(run.options, changes);
     if (retry) tryAgain(run);
     const env = tools.env ?? process.env;
@@ -49,6 +53,7 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
         saveRun(run);
       }
     } catch (e) {
+      run.paused = e.message;
       saveRun(run);
       writeReport(run, { paused: e.message });
       throw e;
@@ -70,13 +75,14 @@ const gitFor = (run, { signal, worktrees } = {}) =>
 
 /** Makes a finished product public. The command line asks the owner first. */
 export async function publishRun(dir) {
+  const unlock = lockRun(dir);
   const run = loadRun(dir);
   const git = gitFor(run);
-  const cwd = await buildMain({ run, git }, 'publish');
   try {
-    return await publish({ run, cwd });
+    return await publish({ run, cwd: await buildMain({ run, git }, 'publish') });
   } finally {
     await git.forget('publish');
+    unlock();
   }
 }
 
@@ -97,8 +103,10 @@ async function readingRoom({ run, git }) {
 
 /** Makes sure an existing project can be judged, and starts a branch for the work. */
 async function prepare({ run, git, say, signal }) {
-  run.from = await git.startTrunk();
-  if (!run.from) throw new Error(`${run.dir} has no git commit yet. Commit it first, so there is something to go back to.`);
+  const top = await git.isTop();
+  if (top === false) throw new Error(`${run.dir} is inside a bigger repository. Run this from its top folder.`);
+  run.from = top && (await git.startTrunk());
+  if (!run.from) throw new Error(`${run.dir} has no git commit yet. Make one first, so there is something to go back to.`);
   await git.hide('.ideamill/');
   const cwd = await git.addWorktree(READING);
   run.locked = readScripts(cwd);
@@ -106,6 +114,11 @@ async function prepare({ run, git, say, signal }) {
   say('Checking that everything passes before changing anything.');
   const broken = await runChecks(cwd, run.locked, { signal });
   if (broken.length) throw new Error(`Some checks already fail, so new work could not be judged by them. Fix these first:\n\n${broken.map((b) => b.detail).join('\n\n')}`);
+  // With a page someone tries it in a browser. If that cannot be started here, they use it at the command line.
+  run.hasPage = Boolean(run.locked.preview) && (await serve({ cwd, signal }).then((s) => s.stop().then(() => true), (e) => {
+    if (e.halt) throw e;
+    return false;
+  }));
   const readme = fs.readdirSync(cwd).find((f) => /^readme(\.\w+)?$/i.test(f));
   run.readme = readme ? fs.readFileSync(path.join(cwd, readme), 'utf8').slice(0, 20_000) : '';
 }
@@ -124,9 +137,9 @@ async function grill(ctx) {
   const cwd = await readingRoom(ctx);
   if (!run.questions) {
     run.questions = await askQuestions(agent, about(run), cwd);
-    run.askUntil = Date.now() + run.options.waitMinutes * 60_000;
-    saveRun(run);
   }
+  if (!run.answers) run.askUntil = Date.now() + run.options.waitMinutes * 60_000; // starts again after a stop
+  saveRun(run);
   say(`${run.questions.length} questions are ready.`);
   run.answers ??= await waitForAnswers({ file: paths(run.dir).answers, questions: run.questions, until: run.askUntil, input, output, signal });
   saveRun(run);

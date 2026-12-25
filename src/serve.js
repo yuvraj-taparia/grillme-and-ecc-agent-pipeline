@@ -1,6 +1,8 @@
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
+import { RunStopped } from './errors.js';
 import { safeEnv } from './proc.js';
 
 const listen = (server) =>
@@ -16,6 +18,9 @@ async function freePort() {
   return port;
 }
 
+/** Ports a server says it is on. Many ignore PORT and pick their own. */
+const printedPorts = (output) => [...stripVTControlCharacters(output).matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1?\]|0\.0\.0\.0):(\d+)/g)].map((m) => Number(m[1]));
+
 const connect = (port) => net.connect({ port, host: 'localhost', autoSelectFamily: true });
 
 /**
@@ -23,9 +28,10 @@ const connect = (port) => net.connect({ port, host: 'localhost', autoSelectFamil
  * `visits()` counts connections made through `url`, so a tester cannot claim to have looked when it did not.
  */
 export async function serve({ cwd, signal, waitMs = 60_000 }) {
-  const port = await freePort();
+  const wanted = await freePort();
+  let port = wanted;
   const child = spawn('npm', ['run', 'preview'], {
-    cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...safeEnv(), PORT: String(port), CI: '1' },
+    cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...safeEnv(), PORT: String(wanted), CI: '1' },
   });
   let output = '';
   let exited = false;
@@ -57,14 +63,17 @@ export async function serve({ cwd, signal, waitMs = 60_000 }) {
 
   const deadline = Date.now() + waitMs;
   for (;;) {
-    const page = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-    if (page?.ok) {
-      await page.body?.cancel();
-      break;
+    let page = null;
+    for (port of [wanted, ...printedPorts(output)]) {
+      page = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+      await page?.body?.cancel();
+      if (page) break;
     }
+    if (page?.ok) break;
     if (exited || Date.now() > deadline || signal?.aborted) {
       await stop();
-      const why = page ? `The front page answered with error ${page.status}.` : exited ? '"npm run preview" stopped by itself.' : `Nothing answered on PORT=${port}.`;
+      if (signal?.aborted) throw new RunStopped();
+      const why = page ? `The front page answered with error ${page.status}.` : exited ? '"npm run preview" stopped by itself.' : `Nothing answered on PORT=${wanted}.`;
       throw new Error(`${why}\n${output}`);
     }
     await sleep(250);

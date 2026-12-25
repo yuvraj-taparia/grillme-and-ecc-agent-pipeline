@@ -26,8 +26,9 @@ switch (`${args[0]} ${args[1]}`) {
     if (!args.includes('--private')) fail('not private!');
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
     execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: flag('--source') });
-    execFileSync('git', ['push', '-q', 'origin', 'main'], { cwd: flag('--source') });
     state.name = args[2];
+    if (state.refusePush) (delete state.refusePush, fail('error: failed to push some refs (GH007: Your push would publish a private email address.)'));
+    execFileSync('git', ['push', '-q', 'origin', 'main'], { cwd: flag('--source') });
     break;
   }
   case 'repo view':
@@ -37,6 +38,7 @@ switch (`${args[0]} ${args[1]}`) {
     state.labels.push(args[2]);
     break;
   case 'issue create':
+    if (!flag('--title') || flag('--title').length > 256) fail('GraphQL: Title is too long (maximum is 256 characters)');
     state.issues.push({ title: flag('--title'), body: body(), comments: [], labels: [] });
     console.log(`https://github.com/me/${state.name}/issues/${state.issues.length}`);
     break;
@@ -67,7 +69,13 @@ switch (`${args[0]} ${args[1]}`) {
   case 'run list':
     console.log(JSON.stringify(state.runs ?? []));
     break;
+  case 'release view': {
+    if (!state.releases.some((r) => r.tag === args[2])) fail('release not found');
+    console.log(JSON.stringify({ url: `https://github.com/me/${state.name}/releases/tag/${args[2]}` }));
+    break;
+  }
   case 'release create':
+    if (state.releases.some((r) => r.tag === args[2])) fail('a release with the same tag name already exists');
     state.releases.push({ tag: args[2], notes: fs.readFileSync(0, 'utf8') });
     console.log(`https://github.com/me/${state.name}/releases/tag/${args[2]}`);
     break;

@@ -1,6 +1,6 @@
 ---
 model: sonnet
-cap: 2
+cap: 1
 tools: Read, Glob, Grep, Bash
 allow: Bash(git diff *), Bash(git log *), Bash(git show *), Bash(npm audit), Bash(npm audit --json), Bash(npm audit --audit-level=high), Bash(npm audit --omit=dev)
 uses: ecc/security-reviewer

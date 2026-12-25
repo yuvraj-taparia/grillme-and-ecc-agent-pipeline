@@ -18,7 +18,8 @@ async function setup(t, { status = 401, ...state } = {}) {
   const cwd = path.join(home, 'product');
   write(cwd, { 'package.json': '{}' });
   const options = { bin: fake('vercel.js'), env: { ...process.env, FAKE_VERCEL: home } };
-  return { url, run, cwd, options, deploys: () => JSON.parse(fs.readFileSync(path.join(home, 'vercel.json'), 'utf8')).deploys };
+  const forget = () => fs.writeFileSync(path.join(home, 'vercel.json'), JSON.stringify({ signedIn: true, deploys: [], url }));
+  return { url, run, cwd, options, forget, deploys: () => JSON.parse(fs.readFileSync(path.join(home, 'vercel.json'), 'utf8')).deploys };
 }
 
 test('the first, always-public deploy is a blank page; the product only ever goes up as a preview', async (t) => {
@@ -62,4 +63,20 @@ test('publishing is the one thing that goes to the public address', async (t) =>
   await deployPreview({ run: s.run, cwd: s.cwd, ...s.options });
   await publish({ run: s.run, cwd: s.cwd, ...s.options });
   assert.deepEqual(s.deploys().at(-1).domain, true);
+});
+
+test('if the project was deleted on Vercel, the product does not become a new project\'s public first deploy', async (t) => {
+  const s = await setup(t);
+  await deployPreview({ run: s.run, cwd: s.cwd, ...s.options });
+  s.forget();
+  await assert.rejects(deployPreview({ run: s.run, cwd: s.cwd, ...s.options }), /not found/i);
+  assert.deepEqual(s.deploys(), []);
+  await deployPreview({ run: s.run, cwd: s.cwd, ...s.options });
+  assert.deepEqual(s.deploys().map((d) => [d.what, d.target]), [['holding', 'production'], ['product', 'preview']]);
+});
+
+test('publishing gives the public address, and says if strangers still cannot open it', async (t) => {
+  const s = await setup(t);
+  await deployPreview({ run: s.run, cwd: s.cwd, ...s.options });
+  assert.deepEqual(await publish({ run: s.run, cwd: s.cwd, ...s.options }), { url: `${s.url}/public`, access: 'private' });
 });

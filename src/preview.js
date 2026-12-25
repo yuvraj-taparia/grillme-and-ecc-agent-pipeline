@@ -24,11 +24,13 @@ function readDeploy(stdout) {
   const found = answer.deployment ?? answer;
   const url = found.url ?? stdout.match(/https?:\/\/(?!vercel\.com)\S+/)?.[0];
   if (!url) throw new Error(`Vercel did not say where it put the site:\n${stdout.slice(-2000)}`);
-  return { url: url.startsWith('http') ? url : `https://${url}`, target: found.target };
+  const whole = (address) => (address.startsWith('http') ? address : `https://${address}`);
+  return { url: whole(url), publicUrl: whole(found.productionUrl ?? url), target: found.target };
 }
 
+/** Never creates the project, unless `flags` says so: a new project's first deploy is public. */
 async function deploy({ run, folder, flags, bin = 'vercel', env = ownerEnv(), signal }) {
-  const r = await exec(bin, ['deploy', folder, '--project', run.vercel.project, '--create-if-missing', '--yes', ...flags], {
+  const r = await exec(bin, ['deploy', folder, '--project', run.vercel.project, '--yes', ...flags], {
     cwd: folder, env, signal, timeoutMs: 20 * 60_000,
   });
   if (r.code !== 0) throw new Error(`Vercel could not deploy it: ${(r.stderr || r.stdout).trim().slice(-2000)}`);
@@ -54,14 +56,19 @@ export async function whoCanOpen(url) {
  */
 export async function deployPreview({ run, cwd, ...tools }) {
   // The ending makes sure this is never the name of a project the owner already has.
-  run.vercel ??= { project: `${run.options.hostName}-${run.id.split('-').at(-1)}`, holding: false };
+  run.vercel ??= { project: `${run.options.hostName}-${Date.now().toString(36)}`, holding: false };
   saveRun(run);
   if (!run.vercel.holding) {
-    await deploy({ run, folder: HOLDING_PAGE, flags: ['--prod', '--skip-domain'], ...tools });
+    await deploy({ run, folder: HOLDING_PAGE, flags: ['--create-if-missing', '--prod', '--skip-domain'], ...tools });
     run.vercel.holding = true;
     saveRun(run);
   }
-  const { url, target } = await deploy({ run, folder: cwd, flags: ['--environment', 'preview'], ...tools });
+  const { url, target } = await deploy({ run, folder: cwd, flags: ['--environment', 'preview'], ...tools }).catch((e) => {
+    // The project is gone, so start over next time: a new one needs its own blank page first.
+    if (/not found|does ?n[o']t exist|could not find|no such project/i.test(e.message)) delete run.vercel;
+    saveRun(run);
+    throw e;
+  });
   run.preview = { kind: 'vercel', url, access: target === 'production' ? 'anyone with the link' : await whoCanOpen(url) };
   saveRun(run);
   return run.preview;
@@ -70,8 +77,8 @@ export async function deployPreview({ run, cwd, ...tools }) {
 /** Makes the product public. Only `ideamill publish` calls this, after the owner has typed a confirmation. */
 export async function publish({ run, cwd, ...tools }) {
   if (!run.vercel?.holding) throw new Error('There is no preview to publish yet.');
-  const { url } = await deploy({ run, folder: cwd, flags: ['--prod'], ...tools });
-  run.published = { url };
+  const { publicUrl } = await deploy({ run, folder: cwd, flags: ['--prod'], ...tools });
+  run.published = { url: publicUrl, access: await whoCanOpen(publicUrl) };
   saveRun(run);
-  return url;
+  return run.published;
 }

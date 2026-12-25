@@ -12,3 +12,6 @@ and deploys. You never commit, push, merge or deploy.
 - Report what is true. An honest "this part does not work" is useful; a false "done"
   is caught by the checks and costs an attempt.
 - Never print a secret, not even part of one.
+- If you have Bash, give it one plain command at a time, with no `cd`, `&&`, pipes or
+  variables in front: anything else is refused. You are already in the right folder. Use
+  Read, Write, Edit, Glob and Grep for files.

@@ -1,7 +1,8 @@
 import { AgentFailed } from './errors.js';
-import { readScripts, runGates } from './gates.js';
+import { readScripts, runGates, touchedChecks } from './gates.js';
 import { frontier, parkDependents } from './plan.js';
 import { saveRun } from './store.js';
+import { together } from './together.js';
 import { data, listDecisions } from './words.js';
 
 const MAX_ATTEMPTS = 3;
@@ -18,7 +19,9 @@ export async function buildAll(ctx) {
   const active = new Map();
   let halted = null;
   for (;;) {
-    for (const t of parkDependents(run.tickets)) await setAside(ctx, t, t.reason);
+    for (const t of parkDependents(run.tickets)) {
+      await setAside(ctx, t, t.reason).catch((e) => (halted ??= e)); // others may still be working, so do not leave yet
+    }
     if (!halted) {
       for (const t of frontier(run.tickets).slice(0, parallel - active.size)) {
         t.status = 'building';
@@ -98,7 +101,11 @@ async function buildTicket(ctx, ticket) {
   }
 
   async function review() {
-    const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}`;
+    const touched = await touchedChecks(git, cwd);
+    const warning = touched.length
+      ? `\n\nThis changed old tests or check settings. Read each of these changes. If one was weakened to let the work through, that is \`high\`: ${touched.join(', ')}`
+      : '';
+    const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.${warning}\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}`;
     const jobs = [
       ['reviewer', job('Your axis is **Spec**.')],
       ['reviewer', job('Your axis is **Standards**.')],
@@ -106,7 +113,7 @@ async function buildTicket(ctx, ticket) {
     ];
     let reports;
     try {
-      reports = await Promise.all(jobs.map(([role, task]) => agent.insist(role, task, { cwd, label: ticket.id })));
+      reports = await together(jobs.map(([role, task]) => agent.insist(role, task, { cwd, label: ticket.id })));
     } catch (e) {
       if (!(e instanceof AgentFailed)) throw e;
       return { kind: 'review', detail: `The review could not be completed, so this cannot go in: ${e.message} Make the change smaller if you can.` };
@@ -166,7 +173,7 @@ function brief(run, ticket) {
     data('spec', run.spec),
     data('decisions', listDecisions(run.decisions)),
     run.mode === 'improve'
-      ? `This project already exists. Read it first and keep to its own ways. Its checks, which are locked: ${Object.keys(run.locked).map((s) => `npm run ${s}`).join(', ')}.\n\nFinished so far this time:\n${built.join('\n') || 'Nothing yet.'}`
+      ? `This project already exists. Read it first and keep to its own ways. Its checks, which are locked: ${['typecheck', 'lint', 'test', 'build'].filter((s) => run.locked[s]).map((s) => `npm run ${s}`).join(', ')}.\n\nFinished so far this time:\n${built.join('\n') || 'Nothing yet.'}`
       : `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}`,
     `Your job:\n\n${ticketText(ticket)}`,
   ];

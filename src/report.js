@@ -7,7 +7,11 @@ const built = (run) => run.tickets.filter((t) => t.status === 'done' && t.kind !
 const missing = (run) => run.tickets.filter((t) => t.status === 'aside');
 const firstLine = (text) => text.split('\n').filter(Boolean).slice(0, 3).join(' ');
 
-export const isReady = (run) => Boolean(run.check?.passed) && run.checks !== 'failed';
+/** Nothing serious is wrong with what was built. */
+const isSound = (run) => Boolean(run.check?.passed) && run.checks !== 'failed';
+/** Everything that was planned is there. */
+const isWhole = (run) => !run.tickets.some((t) => t.status === 'aside' && t.id.startsWith('T'));
+export const isReady = (run) => isSound(run) && isWhole(run);
 
 export const decisionsDoc = (run) =>
   ['# Decisions', ...['you', 'machine'].map((by) => {
@@ -37,7 +41,7 @@ const problems = (run) => [
 function whereToOpen(run) {
   const p = run.preview;
   if (p?.kind !== 'vercel') {
-    return [`Open it on this computer: \`cd ${run.dir} && npm install && npm run build && PORT=4173 npm run preview\`, then http://localhost:4173`, ...(p?.problem ? ['', `There is no preview link: ${p.problem}`] : [])];
+    return [`Open it on this computer: \`cd "${run.dir}" && npm install && npm run build && PORT=4173 npm run preview\`, then http://localhost:4173`, ...(p?.problem ? ['', `There is no preview link: ${p.problem}`] : [])];
   }
   const access = {
     private: 'Only you can open it: a stranger is asked to sign in.',
@@ -56,12 +60,12 @@ const howToTake = (run) => [
 ];
 
 export function writeReport(run, { paused } = {}) {
-  const state = paused ? 'paused' : isReady(run) ? 'ready' : 'not ready yet';
+  const state = paused ? 'paused' : isReady(run) ? 'ready' : isSound(run) ? 'incomplete' : 'not ready yet';
   const why = paused
     ? [paused, '', `Carry on with \`ideamill resume "${run.dir}"\`.`]
     : isReady(run)
       ? []
-      : [run.checks === 'failed' ? 'The automated checks on GitHub fail on the finished product.' : 'There are still serious problems, listed below.'];
+      : [isSound(run) ? 'What is there works, but part of the plan could not be finished.' : run.checks === 'failed' ? 'The automated checks on GitHub fail on the finished product.' : 'There are still serious problems, listed below.'];
   const spent = `${money(run.spend.total)} of ${money(run.options.budget)}`;
   const text = [
     `# ${run.name ?? 'Your idea'}: ${state}`,

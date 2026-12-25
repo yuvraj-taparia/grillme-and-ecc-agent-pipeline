@@ -71,3 +71,18 @@ test('stopping the program is not the same as leaving it to the machine', async 
   const input = Object.assign(new PassThrough(), { isTTY: true });
   await assert.rejects(waitForAnswers({ file, questions, until: Date.now() + 5000, input, output: new PassThrough(), signal: stop.signal }), /Stopped/);
 });
+
+test('answers sent from elsewhere are heard even while it waits in a terminal', async (t) => {
+  const file = path.join(tmp(t), 'answers.json');
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  setTimeout(() => input.write('typed\n'), 30);
+  setTimeout(() => fs.writeFileSync(file, JSON.stringify({ Q2: 'sent' })), 80);
+  const answers = await waitForAnswers({ file, questions, until: Date.now() + 5000, input, output: new PassThrough(), pollMs: 20 });
+  assert.deepEqual(answers, { Q1: 'typed', Q2: 'sent' });
+});
+
+test('with nothing to ask it does not wait', async (t) => {
+  const started = Date.now();
+  await waitForAnswers({ file: path.join(tmp(t), 'a.json'), questions: [], until: started + 5000, input: { isTTY: false }, output: new PassThrough(), pollMs: 20 });
+  assert.ok(Date.now() - started < 1000);
+});

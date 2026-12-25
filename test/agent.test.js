@@ -13,14 +13,14 @@ const ROLE = {
   system: 'You build.', schema: { type: 'object' },
 };
 
-function setup(t, body, { limit = 10, spent = 0, timeoutMs } = {}) {
+function setup(t, body, { limit = 10, spent = 0, timeoutMs, stopped } = {}) {
   const home = tmp(t);
   write(home, { 'behave.mjs': `import fs from 'node:fs';\nexport default async (call) => { ${body} };` });
   const calls = path.join(home, 'calls.jsonl');
   const run = createRun(path.join(home, 'app'), 'idea', {});
   const budget = new Budget({ limit, spent });
   const agent = createAgent({
-    run, budget, bin: fake('claude.js'), retryDelays: [1, 1], timeoutMs, loadRole: () => ROLE,
+    run, budget, bin: fake('claude.js'), retryDelays: [1, 1], timeoutMs, loadRole: () => ROLE, signal: stopped ? AbortSignal.abort() : undefined,
     env: { PATH: process.env.PATH, FAKE_CLAUDE: path.join(home, 'behave.mjs'), FAKE_CALLS_FILE: calls },
   });
   const seen = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -72,4 +72,15 @@ test('a call cut off for taking too long is charged in full, since its cost is u
   await assert.rejects(agent.call('builder', 'x'), (e) => e instanceof AgentFailed && /too long/.test(e.message));
   assert.equal(budget.spent, 2);
   assert.equal(run.spend.unconfirmed, 2);
+});
+
+test('a stopped run starts nothing and charges nothing', async (t) => {
+  const { run, budget, agent, seen } = setup(t, 'return {};', { stopped: true });
+  await assert.rejects(agent.call('builder', 'x'), /Stopped/);
+  assert.deepEqual([budget.spent, run.calls, seen().length], [0, 0, 0]);
+});
+
+test('hitting a usage limit pauses the run, however it is reported', async (t) => {
+  const { agent } = setup(t, raw({ subtype: 'success', is_error: true, result: "You've hit your session limit · resets 3pm" }));
+  await assert.rejects(agent.call('builder', 'x'), (e) => e instanceof AgentUnavailable && /session limit/.test(e.message));
 });

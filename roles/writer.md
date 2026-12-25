@@ -1,6 +1,6 @@
 ---
 model: sonnet
-cap: 1.5
+cap: 1
 tools: Read, Edit, Write, Glob, Grep, Bash
 allow: Bash(npm run *), Bash(npm test *), Bash(ls *), Bash(git log *)
 ---

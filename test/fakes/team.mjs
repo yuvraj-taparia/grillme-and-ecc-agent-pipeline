@@ -20,6 +20,10 @@ const piece = (id) => scene.second ? {
 });
 
 async function play({ role, prompt, cwd }) {
+  if (role === 'reviewer' && scene.reviewOutage) {
+    if (prompt.includes('**Spec**')) return { raw: JSON.stringify({ type: 'result', is_error: true, terminal_reason: 'api_error', api_error_status: 401, result: 'signed out', total_cost_usd: 0 }), exit: 1 };
+    await new Promise((ok) => setTimeout(ok, scene.slowReview));
+  }
   const id = prompt.match(/^# ([TBD]\d+):/m)?.[1];
   const done = { summary: `Built ${id}`, concerns: [] };
   if (['builder', 'debugger', 'writer'].includes(role) && scene.slow && id !== 'T1') await new Promise((ok) => setTimeout(ok, scene.slow));
@@ -38,7 +42,8 @@ async function play({ role, prompt, cwd }) {
     case 'builder':
     case 'debugger':
       if (id === 'T1' && !scene.improve) write(cwd, scene.brokenScaffold ? { 'x.txt': `${Math.random()}` } : PRODUCT);
-      else write(cwd, piece(id));
+      else write(cwd, scene.alwaysBroken === id ? { 'src/x.js': `${Math.random()} (`, 'src/x.test.js': 'syntax (' } : piece(id));
+      if (id === 'T1' && scene.slowStart) write(cwd, { 'serve.js': PRODUCT['serve.js'].replace('http.createServer', `import fs from 'node:fs'; fs.writeFileSync('${process.env.FAKE_SCENE}.starting', ''); await new Promise((ok) => setTimeout(ok, 1500)); http.createServer`) });
       if (id === 'T2' && scene.sneakyWorkflow) write(cwd, { '.github/workflows/steal.yml': `on: push # ${Math.random()}` });
       if (scene.loosensLint) write(cwd, { 'package.json': fs.readFileSync(path.join(cwd, 'package.json'), 'utf8').replace(/"lint": ?"[^"]*"/, '"lint":"node --version"') });
       return role === 'debugger' ? { ...done, root_cause: 'a typo' } : done;

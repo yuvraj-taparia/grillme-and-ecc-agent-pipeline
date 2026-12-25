@@ -32,6 +32,7 @@ export async function waitForAnswers({ file, questions, until, input = process.s
   const fromFile = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null);
   const typed = fromFile();
   if (typed) return understandAll(questions, typed);
+  if (!questions.length) return {};
 
   const left = Math.max(0, until - Date.now());
   const over = new AbortController();
@@ -58,6 +59,8 @@ export async function waitForAnswers({ file, questions, until, input = process.s
     const answers = {};
     const reader = readline.createInterface({ input, output });
     const closed = new Promise((ok) => reader.once('close', () => ok(null)));
+    let sent = null;
+    const watch = setInterval(() => (sent = fromFile()) && reader.close(), pollMs); // `ideamill answer` works from another window too
     reader.once('SIGINT', () => process.emit('SIGINT'));
     output.write(`\nA few questions. Type an answer or a number, "yes" to take my suggestion, or just press Enter to leave it to me.\nIf I hear nothing for ${Math.ceil(left / 60_000)} minutes I'll decide and write down why.\n`);
     for (const q of questions) {
@@ -66,8 +69,9 @@ export async function waitForAnswers({ file, questions, until, input = process.s
       if (answer === null) break;
       answers[q.id] = answer;
     }
+    clearInterval(watch);
     reader.close();
-    return answers;
+    return { ...sent, ...answers };
   }
 }
 

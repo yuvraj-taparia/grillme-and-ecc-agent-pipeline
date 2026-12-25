@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { agentEnv, run as exec } from './proc.js';
-import { AgentFailed, AgentUnavailable, BudgetExhausted } from './errors.js';
+import { AgentFailed, AgentUnavailable, BudgetExhausted, RunStopped } from './errors.js';
 import { loadRole as readRole } from './roles.js';
 import { paths, saveRun } from './store.js';
 
 const worthRetrying = (status) => !status || status === 408 || status === 429 || status >= 500;
+
+// Not every outage comes with an error code.
+const SOUNDS_LIKE_OUTAGE = /\b(usage|session|weekly|rate|spending) limit\b|hit your .*limit|credit balance|quota|overloaded|\/login|not logged in/i;
 
 const parse = (text) => {
   try {
@@ -34,9 +37,15 @@ export function createAgent({
   onCall = () => {},
 }) {
   const once = async (role, task, cwd, label) => {
+    if (signal?.aborted) throw new RunStopped();
     const hold = await budget.reserve(role.capUsd);
+    if (signal?.aborted) {
+      hold.settle(0);
+      throw new RunStopped();
+    }
     const started = Date.now();
     const number = String((run.calls += 1)).padStart(4, '0');
+    let pid = null;
     const systemFile = path.join(paths(run.dir).root, 'prompts', `${role.name}.md`);
     fs.mkdirSync(path.dirname(systemFile), { recursive: true });
     fs.writeFileSync(systemFile, role.system);
@@ -58,7 +67,11 @@ export function createAgent({
     let out;
     let result = null;
     try {
-      out = await exec(bin, args, { cwd, env, input: task, timeoutMs, signal });
+      out = await exec(bin, args, { cwd, env, input: task, timeoutMs, signal, onStart: (id) => {
+        pid = id;
+        run.holds[number] = { cap: hold.cap, pid };
+        saveRun(run); // if we crash now, the next start stops this session and counts what it may have cost
+      } });
       result = parse(out.stdout);
     } catch (e) {
       if (e.code === 'ENOENT') throw new AgentUnavailable(e.message);
@@ -66,10 +79,11 @@ export function createAgent({
     } finally {
       const known = result?.total_cost_usd;
       // A call that was cut off never says what it cost, so assume the most it could have.
-      const neverStarted = known === undefined && !out?.timedOut && !signal?.aborted && Date.now() - started < 10_000;
+      const neverStarted = !pid || (known === undefined && !out?.timedOut && !signal?.aborted && Date.now() - started < 10_000);
       const cost = known ?? (neverStarted ? 0 : hold.cap);
       if (known === undefined) run.spend.unconfirmed += cost;
       hold.settle(cost);
+      delete run.holds[number];
       run.spend.total = budget.spent;
       saveRun(run);
       const record = {
@@ -86,10 +100,11 @@ export function createAgent({
       if (hold.cap < role.capUsd) throw new BudgetExhausted();
       throw new AgentFailed(`The ${role.name} used up its allowance of $${role.capUsd} without finishing.`);
     }
-    if (!result || result.terminal_reason === 'api_error' || result.api_error_status) {
+    const outage = result?.terminal_reason === 'api_error' || result?.api_error_status || (result?.is_error && SOUNDS_LIKE_OUTAGE.test(result.result ?? ''));
+    if (!result || outage) {
       const why = result?.result || out.stderr.trim().split('\n').at(-1) || `exit code ${out.code}`;
       const error = new AgentUnavailable(`Claude is not available: ${why}`);
-      error.retry = worthRetrying(result?.api_error_status);
+      error.retry = worthRetrying(result?.api_error_status) && !/limit|login|logged in|credit/i.test(why);
       throw error;
     }
     if (result.is_error || !result.structured_output) {
