@@ -7,7 +7,7 @@ import { createGit } from '../src/git.js';
 import { createHost } from '../src/host.js';
 import { newTicket } from '../src/plan.js';
 import { createRun } from '../src/store.js';
-import { AgentFailed, AgentUnavailable } from '../src/errors.js';
+import { AgentFailed, AgentUnavailable, RunStopped } from '../src/errors.js';
 import { PRODUCT, clean, crew, fake, tmp, write } from './helpers.js';
 
 const ticket = (id, more = {}) => newTicket({ id, title: `Add ${id}`, kind: 'feature', what: `do ${id}`, testThrough: 'function', criteria: [`${id} works`], ...more });
@@ -85,6 +85,24 @@ test('serious review findings go back to the builder; small ones are kept as not
     const jobs = (id) => s.agent.calls.filter((c) => c.role === 'reviewer' && c.label === id).map((c) => c.task).join();
     assert.match(jobs('T2'), /changed[^]*src\/app\.test\.js[^]*eslint\.config\.js|changed[^]*eslint\.config\.js[^]*src\/app\.test\.js/);
     assert.doesNotMatch(jobs('T3'), /app\.test\.js/);
+  });
+
+  test('stopped in the middle of a collision, it still has the collision to sort out afterwards', async (t) => {
+    let stopped = false;
+    const seen = [];
+    const s = await setup(t, [ticket('T2', { kind: 'chore' }), ticket('T3', { kind: 'chore' })], {
+      builder: ({ cwd, label }) => (write(cwd, { 'NOTES.md': `${label}\n` }), done),
+      debugger: ({ cwd }) => {
+        seen.push(fs.readFileSync(path.join(cwd, 'NOTES.md'), 'utf8').includes('<<<<<<<'));
+        if (!stopped) { stopped = true; throw new RunStopped(); }
+        write(cwd, { 'NOTES.md': 'T2 T3\n' });
+        return done;
+      },
+    });
+    await assert.rejects(s.build(), RunStopped);
+    await s.build();
+    assert.deepEqual(seen, [true, true]);
+    assert.deepEqual(s.state(), { T2: 'done', T3: 'done' });
   });
 
   test('a collision settled by keeping what was already there is settled', async (t) => {

@@ -60,6 +60,8 @@ async function buildTicket(ctx, ticket) {
   if (!cwd) {
     cwd = await git.addWorktree(ticket.id);
     Object.assign(ticket, { attempts: 0, collisions: 0, history: [] });
+  } else if (ticket.history.at(-1)?.kind === 'collision') {
+    await git.updateFromTrunk(cwd); // tidying up after the stop took the markers away, so bring them back
   }
 
   while (ticket.attempts < MAX_ATTEMPTS && ticket.collisions < MAX_COLLISIONS) {
