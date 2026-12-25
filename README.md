@@ -29,6 +29,8 @@ Agents do the work, but a program runs them, and it does not take their word for
 - It counts visits to the product, so a tester cannot claim to have tried it.
 - After three failures it sets a ticket aside, carries on, and says so in the report.
 - It stops at your spending limit, and saves after every step so it can carry on later.
+- If Claude is down or you reach a usage limit, it waits and carries on by itself, for at most
+  24 hours in total. A sign-in or billing problem stops it at once and says what to do.
 
 **It never makes your product public.** That takes `ideamill publish`, run by you, with a
 typed confirmation.

@@ -27,6 +27,9 @@ async function play({ role, prompt, cwd }) {
   }
   const id = prompt.match(/^# ([TBD]\d+):/m)?.[1];
   const done = { summary: `Built ${id}`, concerns: [] };
+  const failed = (result, status) => ({ raw: JSON.stringify({ type: 'result', is_error: true, api_error_status: status, result, total_cost_usd: 0 }), exit: 1 });
+  if (scene.limit) return failed(scene.limit);
+  if (role === 'builder' && id === 'T2' && scene.outage && counted('outage') < scene.outage) return failed('Overloaded', 529);
   if (['builder', 'debugger', 'writer'].includes(role) && scene.slow && id !== 'T1') await new Promise((ok) => setTimeout(ok, scene.slow));
   switch (role) {
     case 'interviewer':

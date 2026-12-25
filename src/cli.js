@@ -9,6 +9,7 @@ import { examine } from './doctor.js';
 import { showQuestion } from './grill.js';
 import { isReady } from './report.js';
 import { createRun, loadRun, paths, runningPid, saveAnswers } from './store.js';
+import { describeWait } from './waiting.js';
 import { money } from './words.js';
 
 const PROGRAM = path.join(path.dirname(fileURLToPath(import.meta.url)), '../bin/ideamill.js');
@@ -156,6 +157,7 @@ function status([dir = '.']) {
     const minutes = Math.max(0, Math.ceil((run.askUntil - Date.now()) / 60_000));
     lines.push('', `Questions for you. In ${minutes} minute(s) I decide what you have not answered.`, '', run.questions.map(showQuestion).join('\n\n'), '', `Answer with: ideamill answer "${run.dir}" Q1="yes" Q2="…"`);
   }
+  if (pid && run.wait?.since) lines.push('', describeWait(run.wait, Date.now()));
   const mark = { done: '✓', building: '…', aside: '✗', todo: ' ' };
   if (run.tickets.length) lines.push('', ...run.tickets.map((t) => ` ${mark[t.status]} ${t.id} ${t.title}`));
   if (!pid && run.paused) lines.push('', `It stopped because: ${run.paused}`);

@@ -41,7 +41,7 @@ export async function conduct(dir, { say = () => {}, signal, input, output, opti
     const env = tools.env ?? process.env;
     const budget = new Budget({ limit: run.options.budget, spent: run.spend.total });
     const git = gitFor(run, { signal, worktrees: tools.worktrees });
-    const agent = createAgent({ run, budget, signal, bin: tools.claude, model: run.options.model, env: agentEnv(env), browser: findBrowser(), retryDelays: tools.retryDelays });
+    const agent = createAgent({ run, budget, signal, bin: tools.claude, model: run.options.model, env: agentEnv(env), browser: findBrowser(), retryDelays: tools.retryDelays, clock: tools.clock, say });
     const ctx = { run, git, agent, say, signal, input, output, parallel: run.options.parallel, env: ownerEnv(env), tools };
     ctx.host = createHost(run.options.host, { run, git, signal, ghBin: tools.gh, env: ctx.env, retryMs: tools.retryMs });
     ctx.fixtures = (cwd) => writeCi(run, cwd);

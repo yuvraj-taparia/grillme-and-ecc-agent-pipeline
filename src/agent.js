@@ -1,15 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { agentEnv, run as exec } from './proc.js';
+import { classify, createWaiter, INSTALL, realClock } from './waiting.js';
 import { AgentFailed, AgentUnavailable, BudgetExhausted, RunStopped } from './errors.js';
 import { loadRole as readRole } from './roles.js';
 import { paths, saveRun } from './store.js';
-
-const worthRetrying = (status) => !status || status === 408 || status === 429 || status >= 500;
-
-// Not every outage comes with an error code.
-const SOUNDS_LIKE_OUTAGE = /\b(usage|session|weekly|rate|spending) limit\b|hit your .*limit|credit balance|quota|overloaded|\/login|not logged in/i;
 
 const parse = (text) => {
   try {
@@ -35,14 +30,28 @@ export function createAgent({
   retryDelays = [5_000, 45_000],
   timeoutMs = 45 * 60_000,
   onCall = () => {},
+  clock = realClock,
+  say,
 }) {
+  const waiter = createWaiter({ run, save: () => saveRun(run), clock, signal, say });
+  // The program cannot fix these, so it stops at once and says what will.
+  const needsYou = (why, fix) => {
+    const error = new AgentUnavailable(`Claude is not available: ${why}\nTo fix it: ${fix}, then: \`ideamill resume "${run.dir}"\``);
+    waiter.abandon(error);
+    return error;
+  };
+
   const once = async (role, task, cwd, label) => {
-    if (signal?.aborted) throw new RunStopped();
-    const hold = await budget.reserve(role.capUsd);
-    if (signal?.aborted) {
-      hold.settle(0);
-      throw new RunStopped();
+    let hold;
+    for (;;) {
+      if (signal?.aborted) throw new RunStopped();
+      await waiter.join();
+      hold = await budget.reserve(role.capUsd);
+      if (!waiter.waiting && !signal?.aborted) break;
+      hold.settle(0); // no money is held while waiting
+      if (signal?.aborted) throw new RunStopped();
     }
+    const round = waiter.round;
     const started = Date.now();
     const number = String((run.calls += 1)).padStart(4, '0');
     let pid = null;
@@ -74,7 +83,7 @@ export function createAgent({
       } });
       result = parse(out.stdout);
     } catch (e) {
-      if (e.code === 'ENOENT') throw new AgentUnavailable(e.message);
+      if (e.code === 'ENOENT') throw needsYou(e.message, INSTALL);
       throw e;
     } finally {
       const known = result?.total_cost_usd;
@@ -100,13 +109,17 @@ export function createAgent({
       if (hold.cap < role.capUsd) throw new BudgetExhausted();
       throw new AgentFailed(`The ${role.name} used up its allowance of $${role.capUsd} without finishing.`);
     }
-    const outage = result?.terminal_reason === 'api_error' || result?.api_error_status || (result?.is_error && SOUNDS_LIKE_OUTAGE.test(result.result ?? ''));
-    if (!result || outage) {
+    const refused = result?.terminal_reason === 'api_error' || result?.api_error_status
+      || (result?.is_error && classify(undefined, result.result).kind !== 'unknown'); // not every outage comes with an error code
+    if (!result || refused) {
       const why = result?.result || out.stderr.trim().split('\n').at(-1) || `exit code ${out.code}`;
+      const problem = classify(result?.api_error_status, result?.result || out.stderr);
+      if (problem.kind === 'fatal') throw needsYou(why, problem.fix);
       const error = new AgentUnavailable(`Claude is not available: ${why}`);
-      error.retry = worthRetrying(result?.api_error_status) && !/limit|login|logged in|credit/i.test(why);
+      Object.assign(error, { retry: problem.quick, wait: problem.kind === 'temporary' && { why: why.split('\n')[0].slice(0, 200), round } });
       throw error;
     }
+    waiter.ok();
     if (result.is_error || !result.structured_output) {
       throw new AgentFailed(`The ${role.name} did not give a usable answer (${result.subtype}).`);
     }
@@ -116,12 +129,19 @@ export function createAgent({
   const agent = {
     async call(roleName, task, { cwd = run.dir, label = '' } = {}) {
       const role = loadRole(roleName, { browser });
-      for (let tries = 0; ; tries += 1) {
+      let waited = false;
+      for (let tries = 0; ; ) {
         try {
           return await once(role, task, cwd, label);
         } catch (e) {
-          if (!e.retry || tries >= retryDelays.length) throw e;
-          await sleep(retryDelays[tries], undefined, { signal }).catch(() => {});
+          // Quick retries first. Once it has come to waiting, the waits set the pace.
+          if (e.retry && tries < retryDelays.length && !(e.wait && (waited || waiter.waiting))) {
+            await clock.sleep(retryDelays[tries], { signal });
+            tries += 1;
+          } else if (e.wait) {
+            await waiter.after(e.wait.why, e.wait.round);
+            waited = true;
+          } else throw e;
         }
       }
     },

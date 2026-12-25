@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createAgent } from '../src/agent.js';
 import { Budget } from '../src/budget.js';
 import { createRun, paths } from '../src/store.js';
-import { AgentFailed, AgentUnavailable, BudgetExhausted } from '../src/errors.js';
+import { AgentFailed, AgentUnavailable, BudgetExhausted, WaitedTooLong } from '../src/errors.js';
 import { tmp, write, fake } from './helpers.js';
 
 const ROLE = {
@@ -13,14 +13,20 @@ const ROLE = {
   system: 'You build.', schema: { type: 'object' },
 };
 
-function setup(t, body, { limit = 10, spent = 0, timeoutMs, stopped } = {}) {
+/** Every sleep lasts `ms`, however short it was asked to be. */
+function jumping(ms) {
+  let time = Date.UTC(2026, 11, 25);
+  return { now: () => time, sleep: async (asked) => { time += asked >= 1000 ? ms : asked; } };
+}
+
+function setup(t, body, { limit = 10, spent = 0, timeoutMs, stopped, clock } = {}) {
   const home = tmp(t);
   write(home, { 'behave.mjs': `import fs from 'node:fs';\nexport default async (call) => { ${body} };` });
   const calls = path.join(home, 'calls.jsonl');
   const run = createRun(path.join(home, 'app'), 'idea', {});
   const budget = new Budget({ limit, spent });
   const agent = createAgent({
-    run, budget, bin: fake('claude.js'), retryDelays: [1, 1], timeoutMs, loadRole: () => ROLE, signal: stopped ? AbortSignal.abort() : undefined,
+    run, budget, clock, bin: fake('claude.js'), retryDelays: [1, 1],timeoutMs, loadRole: () => ROLE, signal: stopped ? AbortSignal.abort() : undefined,
     env: { PATH: process.env.PATH, FAKE_CLAUDE: path.join(home, 'behave.mjs'), FAKE_CALLS_FILE: calls },
   });
   const seen = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -40,10 +46,11 @@ test('returns the answer, records the cost and keeps a log', async (t) => {
   assert.equal(args[args.indexOf('--tools') + 1], 'Read,Edit,Bash');
 });
 
-test('an outage is retried twice, then pauses the run', async (t) => {
-  const { agent, seen } = setup(t, raw({ subtype: 'success', is_error: true, terminal_reason: 'api_error', api_error_status: 529, result: 'Overloaded' }));
-  await assert.rejects(agent.call('builder', 'x'), (e) => e instanceof AgentUnavailable && /Overloaded/.test(e.message));
-  assert.equal(seen().length, 3);
+// Changed by the spec: after the quick retries an outage is waited out instead of pausing the run.
+test('an outage is retried twice, then waited out, for 24 hours at most', async (t) => {
+  const { agent, seen } = setup(t, raw({ subtype: 'success', is_error: true, terminal_reason: 'api_error', api_error_status: 529, result: 'Overloaded' }), { clock: jumping(25 * 3_600_000) });
+  await assert.rejects(agent.call('builder', 'x'), (e) => e instanceof WaitedTooLong && /Overloaded/.test(e.message));
+  assert.equal(seen().length, 4); // the call, two quick retries, and one more after the wait
 });
 
 test('a problem that retrying cannot fix pauses straight away', async (t) => {
@@ -80,7 +87,9 @@ test('a stopped run starts nothing and charges nothing', async (t) => {
   assert.deepEqual([budget.spent, run.calls, seen().length], [0, 0, 0]);
 });
 
-test('hitting a usage limit pauses the run, however it is reported', async (t) => {
-  const { agent } = setup(t, raw({ subtype: 'success', is_error: true, result: "You've hit your session limit · resets 3pm" }));
-  await assert.rejects(agent.call('builder', 'x'), (e) => e instanceof AgentUnavailable && /session limit/.test(e.message));
+// Changed by the spec: usage limits wait.
+test('hitting a usage limit waits, however it is reported', async (t) => {
+  const { agent, seen } = setup(t, raw({ subtype: 'success', is_error: true, result: "You've hit your session limit · resets 3pm" }), { clock: jumping(25 * 3_600_000) });
+  await assert.rejects(agent.call('builder', 'x'), (e) => e instanceof WaitedTooLong && /session limit/.test(e.message));
+  assert.ok(seen().length <= 2);
 });

@@ -28,7 +28,7 @@ async function setup(t, scene = {}, { budget = 50, host = 'github', preview = 'v
   const tools = { claude: fake('claude.js'), gh: fake('gh.js'), vercel: fake('vercel.js'), env, worktrees: file('trees'), retryMs: 1, retryDelays: [1, 1] };
   const read = (name) => JSON.parse(fs.readFileSync(file(name), 'utf8'));
   return {
-    dir, said, go: (more = {}) => conduct(dir, { say: (m) => said.push(m), tools, input: { isTTY: false }, ...more }),
+    dir, said, tools, go: (more = {}) => conduct(dir, { say: (m) => said.push(m), tools, input: { isTTY: false }, ...more }),
     scene: (s) => fs.writeFileSync(file('scene.json'), JSON.stringify(s)),
     calls: () => fs.readFileSync(file('calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
     github: () => read('state.json'), vercel: () => read('vercel.json'), report: () => fs.readFileSync(paths(dir).report, 'utf8'),
@@ -232,6 +232,33 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     };
     await assert.rejects(s.go({ signal: stop.signal, say }), /Stopped/);
     assert.deepEqual(loadRun(s.dir).check.open, []);
+  });
+
+  const clockAt = (start) => {
+    const clock = { t: start, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } };
+    return clock;
+  };
+
+  test('an outage of several hours is ridden out and costs no ticket an attempt', async (t) => {
+    const s = await setup(t, { outage: 14 }, { host: 'local', preview: 'local' });
+    const run = await s.go({ tools: { ...s.tools, clock: clockAt(Date.UTC(2026, 11, 25)) } });
+    assert.equal(run.stage, 'done');
+    const ticket = run.tickets.find((x) => x.id === 'T2');
+    assert.deepEqual([ticket.status, ticket.attempts], ['done', 0]);
+    assert.ok(run.wait.used > 3 * 3_600_000);
+    assert.ok(s.said.some((m) => /^Waiting for Claude: Overloaded/.test(m)));
+  });
+
+  test('a run that used up its wait pauses with a plain reason, and resuming carries on', async (t) => {
+    const s = await setup(t, { limit: "You've hit your weekly limit" }, { host: 'local', preview: 'local' });
+    const tools = { ...s.tools, clock: clockAt(Date.UTC(2026, 11, 25)) };
+    await assert.rejects(s.go({ tools }), /24 hours/);
+    assert.match(loadRun(s.dir).paused, /24 hours[^]*weekly limit/);
+    assert.match(s.report(), /24 hours/);
+    s.scene({});
+    const run = await s.go({ tools });
+    assert.equal(run.stage, 'done');
+    assert.equal(run.wait.used, 0);
   });
 
   test('a run that is paused remembers why', async (t) => {

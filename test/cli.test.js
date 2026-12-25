@@ -146,6 +146,19 @@ describe('cli', { concurrency: 4 }, () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8')).log.filter((l) => l.startsWith('repo create')).length, 0);
   });
 
+  test('during a wait, status says why and until when, and stop ends the run at once', async (t) => {
+    const { home, ideamill } = setup(t, { scene: { limit: "You've hit your usage limit" } });
+    await ideamill(['make', 'greeting app', '--detach', '--alone', '--local', '--dir', 'out']);
+    const dir = path.join(home, 'out');
+    for (let i = 0; i < 100 && !loadRun(dir).wait?.since; i += 1) await sleep(100);
+    const shown = (await ideamill(['status', 'out'])).stdout;
+    assert.match(shown, /Waiting for Claude: You've hit your usage limit\. Next try at \d\d:\d\d, in 1 minute\. Waited 0 minutes of 24 hours\./);
+    assert.equal((await ideamill(['stop', 'out'])).code, 0);
+    for (let i = 0; i < 50 && runningPid(dir); i += 1) await sleep(100);
+    assert.equal(runningPid(dir), null);
+    assert.doesNotMatch((await ideamill(['status', 'out'])).stdout, /Waiting for Claude/);
+  });
+
   test('a run in the background can be stopped, and says why it is not running', async (t) => {
     const { home, ideamill } = setup(t);
     await ideamill(['make', 'greeting app', '--detach', '--local', '--dir', 'out']);

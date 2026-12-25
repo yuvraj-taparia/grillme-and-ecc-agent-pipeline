@@ -8,6 +8,13 @@ export class BudgetExhausted extends Halt {
   }
 }
 export class AgentUnavailable extends Halt {}
+/** The run has waited for Claude as long as it may. */
+export class WaitedTooLong extends Halt {
+  constructor(message, reason) {
+    super(message);
+    this.reason = reason;
+  }
+}
 export class RunStopped extends Halt {
   constructor(message = 'Stopped.') {
     super(message);
