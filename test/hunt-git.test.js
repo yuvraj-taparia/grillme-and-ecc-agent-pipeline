@@ -95,7 +95,7 @@ test('owner commits on main between stop and resume, GitHub', async (t) => {
   const hub = github(t);
   const s = await setup(t, [ticket('T2'), ticket('T3')], {}, { host: 'github', gh: hub.gh });
   write(s.dir, { 'NOTES.md': 'my note\n' });
-  gitIn(s.dir, 'add', 'NOTES.md'); gitIn(s.dir, 'commit', '-qm', 'my note');
+  gitIn(s.dir, 'add', 'NOTES.md'); gitIn(s.dir, '-c', 'user.name=me', '-c', 'user.email=me@me', 'commit', '-qm', 'my note');
   const out = [];
   for (let i = 0; i < 3; i += 1) await s.build().then(() => out.push('ok'), (e) => out.push(e.message));
   assert.equal(out.at(-1), 'ok');

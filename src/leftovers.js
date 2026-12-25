@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isAlive } from './alive.js';
+import { isAlive, PS } from './alive.js';
 import { run as exec } from './proc.js';
 import { paths, saveRun } from './store.js';
 
@@ -12,7 +12,7 @@ export async function clearLeftovers(run) {
   // Without a UTF-8 locale, ps does not print accents as they are.
   const ours = new RegExp(path.join(paths(run.dir).root, 'prompts').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/[^\x20-\x7e]+/g, '.+'));
   for (const { cap, pid } of Object.values(run.holds)) {
-    const command = isAlive(pid) ? (await exec('ps', ['-ww', '-o', 'command=', '-p', String(pid)]).catch(() => null))?.stdout ?? '' : '';
+    const command = isAlive(pid) ? (await exec(PS, ['-ww', '-o', 'command=', '-p', String(pid)]).catch(() => null))?.stdout ?? '' : '';
     if (ours.test(command)) {
       try {
         process.kill(-pid, 'SIGKILL');

@@ -43,7 +43,7 @@ describe('build', { concurrency: 4 }, () => {
 test('independent tickets are built at the same time and all land', async (t) => {
   let now = 0, most = 0;
   const s = await setup(t, [ticket('T2'), ticket('T3'), ticket('T4', { blockedBy: ['T2'] })], {
-    builder: async (c) => { most = Math.max(most, ++now); await new Promise((ok) => setTimeout(ok, 50)); now -= 1; return good(c); },
+    builder: async (c) => { most = Math.max(most, ++now); for (let i = 0; i < 200 && most < 2; i += 1) await new Promise((ok) => setTimeout(ok, 50)); now -= 1; return good(c); },
   });
   await s.build();
   assert.deepEqual(s.state(), { T2: 'done', T3: 'done', T4: 'done' });

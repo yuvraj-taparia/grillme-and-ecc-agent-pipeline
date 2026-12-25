@@ -15,6 +15,9 @@ export function isAlive(pid) {
   }
 }
 
+export const PS = '/bin/ps';
+const UNKNOWN = 'unknown'; // nothing here can tell, so the number alone has to do
+
 /**
  * Something that tells this process from a later one given the same number, or null if there is no such process.
  * Numbers are used again after a restart, and in a container almost at once.
@@ -25,8 +28,8 @@ export function birthOf(pid) {
     const boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
     return `${boot} ${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`;
   } catch {
-    // no /proc on macOS
-    const { stdout } = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
-    return stdout?.trim() || null;
+    // No /proc on macOS. By its full path, as PATH may be short, and in one language and time zone, so it always reads the same.
+    const { stdout, error } = spawnSync(PS, ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' } });
+    return error ? UNKNOWN : stdout.trim() || null;
   }
 }

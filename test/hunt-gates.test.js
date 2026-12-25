@@ -134,6 +134,6 @@ test('a big answer on a closing connection arrives whole', async (t) => {
   const s = await serve({ cwd, waitMs: 10000 });
   t.after(() => s.stop());
   const port = new URL(s.url).port;
-  const got = await new Promise((ok) => { let n = 0; const c = net.connect(port, 'localhost', () => c.write('GET /big HTTP/1.1\r\nHost: x\r\n\r\n')); c.on('data', (d) => { n += d.length; c.pause(); setTimeout(() => c.resume(), 1); }); c.on('error', () => ok(n)).on('close', () => ok(n)); });
+  const got = await new Promise((ok) => { let n = 0; const c = net.connect(port, 'localhost', () => c.write('GET /big HTTP/1.1\r\nHost: x\r\n\r\n')); c.on('data', (d) => { n += d.length; c.pause(); setTimeout(() => c.resume(), 8); }); c.on('error', () => ok(n)).on('close', () => ok(n)); });
   assert.ok(got >= 30e6, `got ${got}`);
 });

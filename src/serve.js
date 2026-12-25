@@ -45,7 +45,8 @@ export async function serve({ cwd, signal, waitMs = 60_000 }) {
     const product = connect(port);
     const end = () => (visitor.destroy(), product.destroy());
     visitor.on('error', end).on('close', end);
-    product.on('error', end).on('close', end);
+    // When the product is done, what it sent may still be on its way: only cut the visitor off if it broke down.
+    product.on('error', end).on('close', () => product.readableEnded || end());
     visitor.pipe(product).pipe(visitor);
   });
 
