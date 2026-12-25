@@ -53,6 +53,13 @@ test('a ticket is expected to cost what landed ones did, or else one try at the 
   assert.equal(expectedCost([{ status: 'done', cost: 1 }, { status: 'done', cost: 2 }, { status: 'aside', cost: 9 }, todo], todo), 1.5);
 });
 
+test('a cheap README does not make features look cheaper than they are, nor the other way round', () => {
+  const feature = { id: 'T3', kind: 'feature', status: 'todo' };
+  const docs = { id: 'D1', kind: 'docs', status: 'todo' };
+  assert.equal(expectedCost([{ kind: 'scaffold', status: 'done', cost: 2.5 }, { kind: 'docs', status: 'done', cost: 0.1 }, feature], feature), 2.5);
+  assert.equal(expectedCost([{ kind: 'scaffold', status: 'done', cost: 2.5 }, docs], docs), 1);
+});
+
 test('the new limit is whole, above the old one, and leaves room under the building ceiling', () => {
   assert.equal(limitToFit({ spent: 6, need: 3, limit: 8 }), 12);
   assert.equal(limitToFit({ spent: 1, need: 1, limit: 8.5 }), 9);

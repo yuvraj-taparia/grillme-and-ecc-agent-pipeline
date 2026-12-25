@@ -4,14 +4,15 @@ import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { conduct, publishRun } from './conductor.js';
+import { conduct, hasLaterWork, publishRun } from './conductor.js';
 import { examine } from './doctor.js';
 import { showQuestion } from './grill.js';
 import { createNotifier } from './notify.js';
+import { resumeCommand } from './report.js';
 import { READY } from './verdict.js';
 import { createRun, loadRun, paths, runningPid, saveAnswers } from './store.js';
 import { describeWait } from './waiting.js';
-import { money } from './words.js';
+import { money, quote } from './words.js';
 
 const PROGRAM = path.join(path.dirname(fileURLToPath(import.meta.url)), '../bin/ideamill.js');
 
@@ -113,7 +114,7 @@ function detach(dir, flags = {}) {
   const extra = Object.entries(flags).filter(([name]) => name !== 'detach').flatMap(([k, v]) => (v === true ? [`--${k}`] : [`--${k}`, String(v)]));
   const log = fs.openSync(paths(dir).output, 'a');
   spawn(process.execPath, [PROGRAM, 'resume', dir, ...extra], { detached: true, stdio: ['ignore', log, log] }).unref();
-  console.log(`Running in the background.\n  ideamill status "${dir}"`);
+  console.log(`Running in the background.\n  ideamill status ${quote(dir)}`);
 }
 
 async function work(dir, options = {}) {
@@ -129,7 +130,7 @@ async function work(dir, options = {}) {
     await conduct(dir, { say, notify: createNotifier(), signal: stop.signal, options });
     console.log(`\n${fs.readFileSync(paths(dir).report, 'utf8')}`);
   } catch (e) {
-    throw new Error(`${e.message}\n\nEverything so far is saved. Carry on with:\n  ideamill resume "${dir}"`);
+    throw new Error(`${e.message}\n\nEverything so far is saved. Carry on with:\n  ${resumeCommand(loadRun(dir))}`);
   }
 }
 
@@ -156,13 +157,13 @@ function status([dir = '.']) {
   const lines = [`${run.name ?? 'Your idea'}: ${run.stage}, ${pid ? 'running' : 'not running'}.${!pid && run.verdict ? ` ${run.verdict}.` : ''} Spent ${money(run.spend.total)} of ${money(run.options.budget)}.`];
   if (run.questions && !run.answers && !fs.existsSync(paths(run.dir).answers)) {
     const minutes = Math.max(0, Math.ceil((run.askUntil - Date.now()) / 60_000));
-    lines.push('', `Questions for you. In ${minutes} minute(s) I decide what you have not answered.`, '', run.questions.map(showQuestion).join('\n\n'), '', `Answer with: ideamill answer "${run.dir}" Q1="yes" Q2="…"`);
+    lines.push('', `Questions for you. In ${minutes} minute(s) I decide what you have not answered.`, '', run.questions.map(showQuestion).join('\n\n'), '', `Answer with: ideamill answer ${quote(run.dir)} Q1="yes" Q2="…"`);
   }
   if (pid && run.wait?.since) lines.push('', describeWait(run.wait, Date.now()));
   const mark = { done: '✓', building: '…', aside: '✗', todo: ' ' };
   if (run.tickets.length) lines.push('', ...run.tickets.map((t) => ` ${mark[t.status]} ${t.id} ${t.title}`));
   if (!pid && run.paused) lines.push('', `It stopped because: ${run.paused}`);
-  if (!pid) lines.push('', `Carry on with: ideamill resume "${run.dir}"`);
+  if (!pid) lines.push('', `Carry on with: ${resumeCommand(run)}`);
   console.log(lines.join('\n'));
 }
 
@@ -171,7 +172,7 @@ function stop([dir = '.']) {
   const pid = runningPid(run.dir);
   if (!pid) throw new Error('That run is not running.');
   process.kill(pid, 'SIGTERM');
-  console.log(`Stopping. Carry on later with: ideamill resume "${run.dir}"`);
+  console.log(`Stopping. Carry on later with: ${resumeCommand(run)}`);
 }
 
 function answer(words) {
@@ -197,6 +198,7 @@ async function publish([dir = '.']) {
   if (!process.stdin.isTTY) throw new Error('Publishing makes this public, so it has to be run by a person in a terminal.');
   const name = path.basename(run.dir);
   if (run.verdict !== READY) console.log('Careful: this product is not Ready. See the report.');
+  if (await hasLaterWork(run.dir)) console.log('Careful: the project has changed since it was last shown to work. Those later changes will not be published.');
   const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
   const typed = await ask.question(`This puts "${run.name}" on the public internet for everyone.\nType ${name} to go ahead: `);
   ask.close();

@@ -12,6 +12,9 @@ const NEVER = [
   'vercel', 'claude',
 ].map((command) => `Bash(${command} *)`).concat(['vercel', 'wrangler', 'netlify', 'firebase', 'surge', 'gh-pages', 'claude-code'].map((tool) => `Bash(npx *${tool}*)`));
 
+// Of the browser's tools, the one that runs code on this computer instead of in the page.
+const NEVER_IN_A_BROWSER = ['mcp__playwright__browser_run_code_unsafe'];
+
 const playwright = (browser) => ({
   mcpServers: {
     playwright: {
@@ -51,7 +54,7 @@ export function loadRole(name, { browser } = {}) {
     capUsd: Number(role.cap),
     tools: role.tools,
     allow: role.allow,
-    deny: role.tools.includes('Bash') ? NEVER : [],
+    deny: [...(role.tools.includes('Bash') ? NEVER : []), ...(role.mcp ? NEVER_IN_A_BROWSER : [])],
     mcp: role.mcp === 'playwright' ? playwright(browser) : null,
     schema: schemas[name],
     system: [role.body, common, ...role.uses.map(include)].join('\n\n'),

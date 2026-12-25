@@ -99,14 +99,16 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
     /** Every commit message up to `commit`. */
     messages: async (commit) => (await run(['log', commit, '--format=%B'])).split('\n').map((line) => line.trim()),
 
-    /** Moves a branch of ours to a commit. Left alone if it is there already, as the owner may have it open. */
-    async point(branch, commit) {
-      if ((await raw(['rev-parse', '-q', '--verify', `refs/heads/${branch}`])).stdout.trim() !== commit) await run(['branch', '-f', branch, commit]);
-    },
-
-    /** Removes a branch of ours, if there is one and nobody has it open. */
-    async drop(branch) {
-      await raw(['branch', '-q', '-D', branch]);
+    /**
+     * Moves a branch of ours to a commit, or removes it when there is no commit. `last` is where we left it: if it
+     * is anywhere else, the owner has worked on it, and it stays as it is. Says whether it is where it was asked to be.
+     */
+    async point(branch, commit, last) {
+      const now = (await raw(['rev-parse', '-q', '--verify', `refs/heads/${branch}`])).stdout.trim() || undefined;
+      if (now === commit) return true;
+      if (now && now !== last) return false;
+      const { code } = await raw(commit ? ['branch', '-f', branch, commit] : ['branch', '-q', '-D', branch]);
+      return code === 0; // git refuses while someone has the branch open
     },
 
     /** The files of a commit as a plain folder with no tie to git. `index` is a scratch file, so the owner's is not used. */

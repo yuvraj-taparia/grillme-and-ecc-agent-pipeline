@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { conduct, publishRun } from '../src/conductor.js';
+import { conduct, hasLaterWork, publishRun } from '../src/conductor.js';
 import { handOver } from '../src/handover.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isAlive } from '../src/alive.js';
@@ -141,6 +141,18 @@ test('the next-step command builds what was dropped, without redoing finished wo
   assert.deepEqual(built, ['T3']);
 });
 
+// The README is cheap and the last checks are not, so both have to be thought of when a limit is suggested.
+for (const [cost, budget] of [[1, 9], [1, 10], [0.75, 8], [0.5, 6], [0.3, 5]]) {
+  test(`following the advice once is enough, at $${cost} a session and a limit of $${budget}`, async (t) => {
+    const s = await setup(t, { cost }, { budget, host: 'local', preview: 'local' });
+    assert.equal((await s.go()).verdict, 'Works, with parts missing');
+    const [, limit] = s.report().match(/^ideamill resume ".*" --retry --budget (\d+)$/m);
+    const run = await s.go({ options: { retry: true, budget: Number(limit) } });
+    assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+    assert.equal(run.verdict, 'Ready');
+  });
+}
+
 test('with too little for the wider look or the README, both are listed and the main job is still proved', async (t) => {
   const s = await setup(t, { cost: 0.5 }, { budget: 5.2, host: 'local', preview: 'local' });
   const run = await s.go();
@@ -183,7 +195,8 @@ test('when one of the two in the wider look runs out, what the other found is st
   const run = await s.go();
   assert.deepEqual(run.check.open.map((b) => b.title), ['Bug high 0']);
   assert.match(s.report(), /Bug high 0/);
-  assert.match(s.report(), /wider look by a customer was not done\. There was not enough money/);
+  assert.match(s.report(), /security review was not done\. There was not enough money/);
+  assert.doesNotMatch(s.report(), /look by a customer was not done/);
 });
 
 test('features worked on together stay out of the last quarter, and none outlives a more valuable one', async (t) => {
@@ -313,8 +326,32 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     assert.deepEqual([s.github().releases.length, s.vercel().deploys.length], [0, 0]);
     assert.match(s.report(), /^# Greeter: Not working yet\n/);
     assert.match(s.report(), /There is nothing to open yet/);
-    assert.match(s.report(), /M1[^\n]*A blank page # Greeter: Ready/);
+    assert.match(s.report(), /What failed: Step 1, "Open the page", did not work\. Seen: A blank page # Greeter: Ready/);
     assert.doesNotMatch(s.report(), /npm run preview|^# Greeter: Ready/m);
+  });
+
+  test('a repair of a sensitive main job gets a security review of its own', async (t) => {
+    const s = await setup(t, { proofs: ['fail'], sensitive: 'T1' });
+    const run = await s.go();
+    assert.equal(run.tickets.find((x) => x.repair).sensitive, true);
+    assert.ok(s.calls().some((c) => c.role === 'security' && /^# B1:/m.test(c.prompt)));
+  });
+
+  test('later work that could not be judged is not called broken', async (t) => {
+    const s = await setup(t, { proofs: ['pass'], proof: 'novisit' }, { host: 'local', preview: 'local' });
+    const run = await s.go();
+    assert.ok(run.works, 'the proved version is still what is handed over');
+    assert.doesNotMatch(s.report(), /broke/);
+    assert.match(s.report(), /later work could not be shown to work/);
+  });
+
+  test('publishing after more work says that the later work is not in it', async (t) => {
+    const s = await setup(t, {}, { host: 'local' });
+    await s.go();
+    assert.equal(await hasLaterWork(s.dir), false);
+    fs.writeFileSync(path.join(s.dir, 'src/app.js'), 'export const greet = () => "changed";\n');
+    execFileSync('git', ['-c', 'user.name=me', '-c', 'user.email=me@me', 'commit', '-qam', 'mine'], { cwd: s.dir });
+    assert.equal(await hasLaterWork(s.dir), true);
   });
 
   test('a main job fixed by the first repair is tested again by a new session and can be Ready', async (t) => {
@@ -384,7 +421,8 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     assert.ok(!broken.calls().some((c) => /^# T[23]:/m.test(c.prompt)));
     assert.deepEqual([statuses(run).T2, statuses(run).T3], ['aside', 'aside']);
     assert.match(broken.report(), /The main job does not work yet, so nothing was built on top of it\./);
-    assert.match(broken.report(), /M1 failed/);
+    assert.match(broken.report(), /Step 1, "Open the page", did not work/);
+    assert.match(broken.report(), /The security review was not done/);
     assert.equal(fs.existsSync(path.join(broken.dir, '.ideamill/works')), false);
   });
 
@@ -399,6 +437,8 @@ test('agents cannot slip in their own GitHub automation', async (t) => {
     const report = s.report();
     assert.match(report, /^# Greeter: Works, with parts missing\n/);
     assert.match(report, /## Removed from what you were given\n\n- Add T2\n- Add T3\n/);
+    assert.match(report, /The later work broke the main job/);
+    assert.doesNotMatch(report, /Removed: Make the main job work|- Make the main job work\n/, 'a failed repair is not something they had');
     assert.doesNotMatch(report.match(/## Built\n\n[^#]*/)[0], /Add T2/);
     assert.equal(s.github().releases.length, 0);
 

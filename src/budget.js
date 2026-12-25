@@ -8,11 +8,13 @@ const TOO_LITTLE = 0.25; // starting a call with under a quarter of what it need
 const cap = (role) => loadRole(role).capUsd;
 const cents = (usd) => Math.floor(usd * 100 + 1e-6) / 100;
 
+const built = (tickets) => tickets.filter((t) => t.status === 'done' && t.kind !== 'docs' && t.cost > 0);
+
 /** What one ticket is likely to cost: the average of those that landed, or else one try at the caps. */
 export function expectedCost(tickets, ticket) {
-  const landed = tickets.filter((t) => t.status === 'done' && t.cost > 0);
-  if (landed.length) return landed.reduce((sum, t) => sum + t.cost, 0) / landed.length;
   if (ticket.kind === 'docs') return cap('writer');
+  const landed = built(tickets); // without the docs, which cost far less and would make everything look cheap
+  if (landed.length) return landed.reduce((sum, t) => sum + t.cost, 0) / landed.length;
   return cap('builder') + 2 * cap('reviewer') + (ticket.sensitive ? cap('security') : 0);
 }
 
@@ -20,8 +22,20 @@ export function expectedCost(tickets, ticket) {
 export const lookCost = (run) => cap(run.mode !== 'improve' || run.hasPage ? 'tester' : 'user') + cap('security');
 
 /** A whole limit above the present one under which a look, after `need` more is spent, fits the finishing ceiling. */
-export const limitToLook = (run, need = 0) =>
+const limitToLook = (run, need) =>
   Math.max(Math.floor(run.options.budget) + 1, Math.ceil(run.spend.total + need + lookCost(run) + cap('prover') - 1e-6));
+
+/**
+ * A limit that is enough to finish what was dropped, because someone will pay for it on our word. So each
+ * ticket counts as the dearest one so far, or as what it has already used up without getting finished.
+ * New work always means proving the main job and taking the wider look again.
+ */
+export function limitToFinish(run, dropped) {
+  const dearest = Math.max(0, ...built(run.tickets).map((t) => t.cost));
+  const costOf = (t) => (t.kind === 'docs' ? cap('writer') : Math.max(dearest || expectedCost(run.tickets, t), t.cost ?? 0));
+  const need = dropped.reduce((sum, t) => sum + costOf(t), 0) + (dropped.length ? cap('prover') : 0);
+  return Math.max(limitToFit({ spent: run.spend.total, need, limit: run.options.budget }), limitToLook(run, need));
+}
 
 /** A whole limit above the present one that leaves `need` free for building. */
 export const limitToFit = ({ spent, need, limit }) =>

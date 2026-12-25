@@ -124,7 +124,7 @@ export function createAgent({
     }
     waiter.ok();
     if (result.is_error || !result.structured_output) {
-      throw new AgentFailed(`The ${role.name} did not give a usable answer (${result.subtype}).`);
+      throw new AgentFailed(`The ${role.name} did not give a usable answer${result.subtype ? ` (${result.subtype})` : ''}.`);
     }
     return result.structured_output;
   };

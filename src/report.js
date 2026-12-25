@@ -1,14 +1,15 @@
 import fs from 'node:fs';
-import { expectedCost, limitToFit, limitToLook } from './budget.js';
+import { limitToFinish } from './budget.js';
 import { oneLine } from './plan.js';
 import { paths } from './store.js';
 import { NOT_WORKING, READY } from './verdict.js';
-import { duration } from './waiting.js';
-import { money, quote } from './words.js';
+import { duration, totalWaited } from './waiting.js';
+import { money, quote, word } from './words.js';
 
 const section = (title, lines) => (lines.length ? `## ${title}\n\n${lines.join('\n')}` : null);
-const removed = (run) => run.tickets.filter((t) => run.works?.removed?.includes(t.id));
-const built = (run) => run.tickets.filter((t) => t.status === 'done' && t.kind !== 'docs' && !removed(run).includes(t));
+/** Work that landed after the version handed over. A repair that did not help is not something they had. */
+const removed = (run) => run.tickets.filter((t) => run.works?.removed?.includes(t.id) && !t.repair);
+const built = (run) => run.tickets.filter((t) => t.status === 'done' && t.kind !== 'docs' && !run.works?.removed?.includes(t.id));
 const missing = (run) => run.tickets.filter((t) => t.status === 'aside');
 const firstLine = (text) => text.split('\n').filter(Boolean).slice(0, 3).join(' ');
 
@@ -31,9 +32,25 @@ export const researchDoc = ({ research: r }) =>
 export const releaseNotes = (run) =>
   [section('What it does', built(run).filter((t) => !t.severity).map((t) => `- ${t.title}`)), section('Known problems', problems(run))].filter(Boolean).join('\n\n');
 
+/** Why the latest version is not known to work. Only called broken if somebody saw it fail. */
+const notProved = (run) => {
+  if (!run.works) return 'The main job was not proved';
+  return run.broken ? 'The later work broke the main job' : 'The later work could not be shown to work';
+};
+
+/** What the last look did not get to, as sentences. */
+function notLookedAt({ check }) {
+  if (check?.looks?.length && !check.skipped) return [];
+  const missed = check?.missed ?? ['customer', 'security']; // never started: the main job did not work
+  return [
+    ...(missed.includes('customer') ? ['The wider look by a customer was not done.'] : []),
+    ...(missed.includes('security') ? ['The security review was not done.'] : []),
+  ];
+}
+
 const problems = (run) => [
-  ...(run.unproved ? [`- ${run.works ? 'The latest work broke the main job' : 'The main job was not proved'}: ${run.unproved}`] : []),
-  ...(run.check?.skipped ? [`- The wider look by a customer was not done. ${oneLine(run.check.skipped).slice(0, 200)}`] : []),
+  ...(run.unproved ? [`- ${notProved(run)}: ${run.unproved}`] : []),
+  ...(run.check?.skipped ? [`- ${notLookedAt(run).join(' ')} ${oneLine(run.check.skipped).slice(0, 200)}`] : []),
   ...missing(run).map((t) => `- Not finished: ${t.title}`),
   ...(run.check?.open ?? []).map((b) => `- (${b.severity}) ${b.title}`),
   ...run.notes.map((n) => `- ${n}`),
@@ -59,7 +76,8 @@ const openSteps = (run, folder) => ['Open it on this computer:', '', ...command(
 const noCopy = (run) => `The copy of the last version that works could not be made: ${plain(run.works.problem)}`;
 
 /** For an existing project: the version to take. The proved one, when the later work is not it. */
-const toTake = (run) => (run.works ? run.works.branch ?? run.works.commit : run.branch);
+const toTake = (run) => (run.works ? run.works.branch ?? run.works.commit ?? run.proof.commit : run.branch);
+const range = (run) => word(`${run.from}...${toTake(run)}`);
 const inProject = (run, git) => `cd ${quote(run.dir)} && git ${git}`;
 
 function howToOpen(run, state) {
@@ -68,7 +86,7 @@ function howToOpen(run, state) {
   if (run.works && !run.works.dir) return [noCopy(run)];
   if (run.mode === 'improve') {
     if (run.works?.dir && run.hasPage) return openSteps(run, run.works.dir);
-    return ['See what changed. Your own files stay as they are.', '', ...command(inProject(run, `diff ${run.from}...${toTake(run)}`))];
+    return ['See what changed. Your own files stay as they are.', '', ...command(inProject(run, `diff ${range(run)}`))];
   }
   const p = run.preview;
   if (p?.kind !== 'vercel') {
@@ -92,50 +110,47 @@ function whatItDoes(run, state) {
 
 /** Titles only: the logs are in the details. */
 function notThere(run, state, paused) {
-  const looked = run.check?.looks?.length && !run.check.skipped;
   const unfinished = run.tickets.filter((t) => t.status === 'aside' || (paused && t.status !== 'done'));
   const lines = [
     ...(state === NOT_WORKING ? ['The main job has not been shown to work.'] : []),
-    ...(run.unproved && state !== NOT_WORKING ? [run.works ? 'The latest work broke the main job.' : 'The main job was not proved.'] : []),
+    ...(run.unproved && state !== NOT_WORKING ? [`${notProved(run)}.`] : []),
     ...unfinished.map((t) => `Not finished${t.dropped ? ', not enough money' : ''}: ${plain(t.title)}`),
     ...removed(run).map((t) => `Removed: ${plain(t.title)}`),
     ...(run.check?.open ?? []).filter((b) => b.severity === 'high').map((b) => `Serious problem: ${plain(b.title)}`),
     ...(run.checks === 'failed' ? ['The automated checks on GitHub failed.'] : []),
     ...(run.checks === 'unanswered' ? ['The automated checks on GitHub did not answer, so this was not checked.'] : []),
     ...(run.releaseProblem ? ['The release on GitHub could not be made.'] : []),
-    ...(state !== READY && !looked ? ['The wider look by a customer was not done.'] : []),
+    ...(state === READY ? [] : notLookedAt(run)),
     ...(run.works?.problem ? [noCopy(run)] : []),
   ];
   return lines.length ? lines.map((l) => `- ${l}`) : ['Nothing that I know of.'];
 }
 
 function cost(run) {
-  const waited = run.wait?.used ?? 0;
+  const waited = totalWaited(run.wait);
   return [
     `${money(run.spend.total)} of ${money(run.options.budget)}.`,
     ...(waited >= 60_000 ? [`Time spent waiting for Claude: ${duration(waited)}.`] : []),
   ];
 }
 
+/** The command that carries on a run that stopped early. The same one wherever it is shown. */
+export function resumeCommand(run) {
+  // Without a first version, carrying on only works if it is tried again.
+  const retry = run.mode !== 'improve' && run.tickets[0]?.status === 'aside' ? ' --retry' : '';
+  const limit = Math.ceil(run.options.budget) + Math.max(10, Math.ceil(run.options.budget));
+  return `ideamill resume ${quote(run.dir)}${retry}${run.outOfMoney ? ` --budget ${limit}` : ''}`;
+}
+
 /** Exactly one thing to do next, with its command. */
-function nextStep(run, state, { paused, fix, outOfMoney }) {
+function nextStep(run, state, { paused, fix }) {
   if (paused) {
-    // Without a first version, carrying on only works if it is tried again.
-    const retry = run.mode !== 'improve' && run.tickets[0]?.status === 'aside' ? ' --retry' : '';
-    if (outOfMoney) {
-      const limit = Math.ceil(run.options.budget) + Math.max(10, Math.ceil(run.options.budget));
-      return ['Give it a higher limit and carry on:', '', ...ideamill(run, 'resume', `${retry} --budget ${limit}`)];
-    }
-    return [fix ? `First, ${fix}. Then carry on:` : 'Carry on:', '', ...ideamill(run, 'resume', retry)];
+    const first = run.outOfMoney ? 'Give it a higher limit and carry on:' : fix ? `First, ${fix}. Then carry on:` : 'Carry on:';
+    return [first, '', ...command(resumeCommand(run))];
   }
   const dropped = run.tickets.filter((t) => t.dropped);
   if (state !== READY && (dropped.length || run.check?.short)) {
-    const need = dropped.reduce((sum, t) => sum + expectedCost(run.tickets, t), 0);
-    const limit = Math.max(
-      dropped.length ? limitToFit({ spent: run.spend.total, need, limit: run.options.budget }) : 0,
-      run.check?.short ? limitToLook(run, need) : 0,
-    );
-    return ['Give it a higher limit to finish what was left out:', '', ...ideamill(run, 'resume', ` --retry --budget ${limit}`)];
+    return ['Give it a higher limit to finish what was left out:', '', ...ideamill(run, 'resume', ` --retry --budget ${limitToFinish(run, dropped)}`)];
   }
   if (state !== READY) return ['Have it try again what is missing:', '', ...ideamill(run, 'resume', ' --retry')];
   if (run.mode === 'improve') return ['Take the work into your project:', '', ...command(inProject(run, `merge ${toTake(run)}`))];
@@ -152,9 +167,7 @@ function verdictSentence(run, state, paused) {
   if (state === READY) return 'The main job was tried and works, and everything planned is finished and checked.';
   if (state === NOT_WORKING) return 'The main job has not been shown to work.';
   if (run.works) {
-    return run.unproved
-      ? 'The later work broke the main job, so you are being given the last version that works.'
-      : 'The later work was not checked, so you are being given the last version that works.';
+    return `${run.unproved ? notProved(run) : 'The later work was not checked'}, so you are being given the last version that works.`;
   }
   if (run.checks === 'failed') return 'The automated checks on GitHub fail on the finished product.';
   if (run.check && !run.check.passed && !run.check.skipped) return 'There are still serious problems, listed below.';
@@ -169,7 +182,7 @@ function takeIt(run, state) {
       ? `The last version that works is at \`${take}\`. The later work is on \`${run.branch}\`. Your own branch has not changed.`
       : `The work is on the branch \`${run.branch}\`. Your own branch has not changed.`,
     '',
-    `- Look at it: \`git diff ${run.from}...${take}\``,
+    `- Look at it: \`git diff ${range(run)}\``,
     ...(state === NOT_WORKING ? [] : [`- Take it: \`git merge ${take}\``]),
     `- Throw it away: \`git branch -D ${run.works?.branch ? `${run.works.branch} ` : ''}${run.branch}\``,
   ];
@@ -215,7 +228,7 @@ const details = (run, state, paused) => [
  * The whole report, from the program's own records: a plain page first, the details below.
  * `paused` is why it stopped early, `fix` what the person has to do first.
  */
-export function writeReport(run, { paused, fix, outOfMoney } = {}) {
+export function writeReport(run, { paused, fix } = {}) {
   const state = run.verdict ?? NOT_WORKING;
   let title = 'Your idea';
   let text;
@@ -228,7 +241,7 @@ export function writeReport(run, { paused, fix, outOfMoney } = {}) {
       section('What it does', whatItDoes(run, state)),
       section('What is missing or was not checked', notThere(run, state, paused)),
       section('What it cost', cost(run)),
-      section('Next step', nextStep(run, state, { paused, fix, outOfMoney })),
+      section('Next step', nextStep(run, state, { paused, fix })),
       ...details(run, state, paused),
     ].filter(Boolean).join('\n\n');
   } catch (e) {

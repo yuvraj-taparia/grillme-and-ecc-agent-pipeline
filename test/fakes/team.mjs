@@ -10,7 +10,7 @@ const counted = (name) => {
   fs.writeFileSync(file, String(n + 1));
   return n;
 };
-const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: false, main: id === 'T1' });
+const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: scene.sensitive === id, main: id === 'T1' });
 const main_job = [{ do: 'Open the page', see: 'A greeting' }, { do: 'Type a name', see: 'It greets you by name' }];
 const piece = (id) => scene.second ? {
   [`src/${id}.js`]: `export const value = '${id}';\nexport const more = 'second';\n`,

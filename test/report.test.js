@@ -84,12 +84,27 @@ test('missing things are listed by title, and unanswered checks and a skipped lo
 });
 
 test('a stop for money asks for a higher limit, and a stop with a fix says the fix first', (t) => {
-  const money = writeReport(make(t), { paused: 'The spending limit has been reached.', outOfMoney: true });
+  const money = writeReport(make(t, { outOfMoney: true }), { paused: 'The spending limit has been reached.' });
   const [, limit] = commands(part(money, 'Next step'))[0].match(/--budget (\d+)$/);
   assert.ok(Number(limit) > 30);
   const signIn = writeReport(make(t), { paused: 'Claude is not available: signed out\nTo fix it: x', fix: 'run `claude`, type `/login`' });
   assert.match(part(signIn, 'Next step'), /run `claude`, type `\/login`[^]*```\nideamill resume "[^"]*"\n```/);
   assert.match(signIn, /It stopped early: Claude is not available: signed out\n/);
+});
+
+test('a branch name full of shell tricks is one harmless word in every command', (t) => {
+  const text = writeReport(make(t, { mode: 'improve', from: 'x$(touch${IFS}owned);y', branch: 'ideamill-1/result' }));
+  const [diff] = commands(part(text, 'How to open it'));
+  assert.ok(diff.endsWith("git diff 'x$(touch${IFS}owned);y...ideamill-1/result'"), diff);
+  assert.doesNotMatch(text, /diff x\$/);
+  const plain = writeReport(make(t, { mode: 'improve', from: 'feature/login', branch: 'ideamill-1/result' }));
+  assert.match(plain, /git diff feature\/login\.\.\.ideamill-1\/result/);
+});
+
+test('if the proved version could not be handed over, no command has a hole in it', (t) => {
+  const text = writeReport(make(t, { mode: 'improve', from: 'main', branch: 'ideamill-1/result', verdict: 'Works, with parts missing', works: { problem: 'disk full' } }));
+  assert.doesNotMatch(text, /undefined/);
+  assert.match(text, /git merge abc/);
 });
 
 test('long, multi-line and fake-heading names and titles stay on one line and cannot change the verdict', (t) => {

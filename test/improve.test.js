@@ -33,7 +33,7 @@ function setup(t, { files = {}, scene = {}, commit = true } = {}) {
       createRun(where, 'Make it better', { hostName: 'app', budget: 50, host: 'local', preview: 'local', waitMinutes: 0, parallel: 3 }, 'improve');
       return conduct(where, { tools, input: { isTTY: false } });
     },
-    resume: () => conduct(dir, { tools, input: { isTTY: false } }),
+    resume: (options = {}) => conduct(dir, { tools, input: { isTTY: false }, options }),
     calls: () => fs.readFileSync(path.join(home, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
     report: () => fs.readFileSync(paths(dir).report, 'utf8'),
   };
@@ -73,6 +73,22 @@ describe('improve', { concurrency: 4 }, () => {
     assert.ok(!s.report().includes(`git merge ${run.branch}\``));
     assert.match(s.report(), /## Removed from what you were given\n\n- Add T2\n/);
     assert.deepEqual([s.git('rev-parse', 'HEAD'), s.git('branch', '--show-current'), s.git('status', '--porcelain')], [head, 'develop', state]);
+  });
+
+  test('commits you made on the branch you were given are never thrown away', async (t) => {
+    const s = setup(t, { scene: { proofs: ['pass'], proof: 'fail' } });
+    const run = await s.go();
+    const { branch } = run.works;
+    s.git('checkout', '-q', branch);
+    write(s.dir, { 'mine.txt': 'my own work\n' });
+    s.git('add', 'mine.txt');
+    s.git('-c', 'user.name=me', '-c', 'user.email=me@me', 'commit', '-qm', 'mine');
+    const mine = s.git('rev-parse', 'HEAD');
+    s.git('checkout', '-q', 'develop');
+    write(path.dirname(s.dir), { 'scene.json': JSON.stringify({ improve: true }) });
+    const again = await s.resume({ retry: true });
+    assert.equal(again.verdict, 'Ready');
+    assert.equal(s.git('rev-parse', branch), mine);
   });
 
   test('it can be done again: an old T1 in the history is not mistaken for the new one', async (t) => {

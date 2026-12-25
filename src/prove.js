@@ -33,6 +33,7 @@ export async function proveMain(ctx, options) {
       return passed(run);
     }
     run.unproved = oneLine(result.why).slice(0, 500);
+    run.broken = result.broken;
     saveRun(run);
     say(`The main job was not proved: ${run.unproved.slice(0, 160)}`);
     const gaveUp = run.tickets.some((t) => t.repair && t.status === 'aside');
@@ -46,6 +47,7 @@ export async function proveMain(ctx, options) {
       kind: result.showsInATest ? 'bug' : 'fix',
       main: true,
       repair: true,
+      sensitive: run.tickets.some((t) => t.main && t.sensitive), // it may land after the wider look, so nobody else would check
       severity: 'high',
       what: `The main job does not work.\n\n${result.why}\n\n${mainJobDoc(run.mainJob)}`,
       testThrough: 'the highest place that shows the problem',
@@ -68,6 +70,7 @@ async function giveUp({ run, git }) {
 function passed(run) {
   run.repairs = 0;
   delete run.unproved;
+  delete run.broken;
   delete run.gaveUpOn;
   saveRun(run);
   return true;
@@ -128,6 +131,10 @@ function judge({ opened, steps, verdict }, mainJob, visits) {
   if (steps.length !== mainJob.length || !mainJob.every((m) => steps.some((s) => s.id === m.id))) return unclear('The answer left out or repeated a step.');
   if (steps.some((s) => !s.saw.trim())) return unclear('The answer did not say what was seen at every step.');
   const failed = steps.filter((s) => !s.passed);
-  if (failed.length) return { outcome: 'failed', reason: failed.map((s) => `${s.id} failed. Seen: ${s.saw}`).join('\n') };
+  const nameOf = (id) => {
+    const at = mainJob.findIndex((m) => m.id === id);
+    return `Step ${at + 1}, "${mainJob[at].do}",`; // the ids mean nothing to whoever reads the report
+  };
+  if (failed.length) return { outcome: 'failed', reason: failed.map((s) => `${nameOf(s.id)} did not work. Seen: ${s.saw}`).join('\n') };
   return { outcome: 'passed' };
 }

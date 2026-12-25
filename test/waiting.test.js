@@ -7,6 +7,7 @@ import { createAgent } from '../src/agent.js';
 import { Budget } from '../src/budget.js';
 import { AgentUnavailable, RunStopped, WaitedTooLong } from '../src/errors.js';
 import { createRun, loadRun } from '../src/store.js';
+import { createWaiter, totalWaited } from '../src/waiting.js';
 import { tmp, write, fake } from './helpers.js';
 
 const ROLE = { name: 'builder', model: 'sonnet', tools: ['Read'], allow: [], deny: [], mcp: null, capUsd: 2, system: 'You build.', schema: { type: 'object' } };
@@ -90,7 +91,7 @@ test('after 24 hours of waiting it gives up with a plain reason', async (t) => {
 test('a reset after the allowance ends is not waited for', async (t) => {
   const { agent, clock, run } = setup(t, raw(limited("You've hit your weekly limit · resets Dec 29, 9am (UTC)")));
   await assert.rejects(agent.call('builder', 'x'), WaitedTooLong);
-  assert.deepEqual([clock.t, run.wait.used], [NOON, 24 * HOUR]);
+  assert.deepEqual([clock.t, run.wait.used], [NOON, 0], 'the report must not claim a wait that never happened');
 });
 
 test('a computer that slept does not stretch the wait', async (t) => {
@@ -132,6 +133,19 @@ test('resuming a run that used up its wait gives a fresh allowance', async (t) =
   const { agent, run } = setup(t, flaky(1, limited()), { saved: { used: 24 * HOUR, spent: true, since: null } });
   await agent.call('builder', 'x');
   assert.equal(run.wait.used, MINUTE);
+  assert.equal(totalWaited(run.wait), 24 * HOUR + MINUTE, 'what was waited before still counts for the report');
+});
+
+test('time spent stopped by the person is not time spent waiting', async (t) => {
+  const stop = new AbortController();
+  const clock = fakeClock();
+  clock.sleep = async (ms) => { clock.t += ms; stop.abort(); };
+  const { agent, run } = setup(t, raw(limited()), { clock, signal: stop.signal });
+  await assert.rejects(agent.call('builder', 'x'), RunStopped);
+  const { used } = run.wait;
+  clock.t += 30 * HOUR;
+  createWaiter({ run, save: () => {}, clock });
+  assert.deepEqual([run.wait.used, run.wait.spent], [used, undefined]);
 });
 
 test('stopping ends a wait at once and keeps what was waited', async (t) => {

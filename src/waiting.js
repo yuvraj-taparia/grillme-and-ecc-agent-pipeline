@@ -85,6 +85,9 @@ export const duration = (ms, round = Math.floor) => {
 const timeOfDay = (at) => new Date(at).toTimeString().slice(0, 5);
 const opening = (reason, next) => `Waiting for Claude: ${reason}. Next try at ${timeOfDay(next)}`;
 
+/** Everything a run has waited, also before its allowance was last refilled. */
+export const totalWaited = (wait) => (wait?.earlier ?? 0) + (wait?.used ?? 0);
+
 /** The line `status` shows while a run is waiting. */
 export const describeWait = ({ reason, next, since, used }, now) =>
   `${opening(reason, next)}, in ${duration(Math.max(0, next - now), Math.ceil)}. Waited ${duration(used + now - since)} of ${ALLOWANCE / 3_600_000} hours.`;
@@ -100,11 +103,11 @@ export function createWaiter({ run, save, clock = realClock, signal, say = () =>
   let step = 0;
 
   const saved = run.wait;
-  if (saved?.spent) run.wait = { used: 0, since: null }; // only a person resumes, so this is a fresh start
+  if (saved?.spent) run.wait = { used: 0, earlier: totalWaited(saved), since: null }; // only a person resumes, so this is a fresh start
   else if (saved?.since) Object.assign(saved, { used: Math.min(ALLOWANCE, saved.used + Math.max(0, clock.now() - saved.since)), since: null });
 
   const giveUp = (reason, message) => {
-    Object.assign(run.wait, { used: ALLOWANCE, since: null, spent: true, reason });
+    Object.assign(run.wait, { since: null, spent: true, reason }); // `used` stays what was really waited
     save();
     throw new WaitedTooLong(message, reason);
   };
@@ -121,7 +124,7 @@ export function createWaiter({ run, save, clock = realClock, signal, say = () =>
     const either = signal ? AbortSignal.any([signal, stopped.signal]) : stopped.signal;
     while (!either.aborted && clock.now() < next) await clock.sleep(Math.min(STEP, next - clock.now()), { signal: either });
     tally();
-    if (!signal?.aborted) run.wait.since = null; // when stopped, a restart counts on from here
+    run.wait.since = null; // time spent stopped is not waiting; only a crash leaves the start behind to count from
     save();
     if (signal?.aborted) throw new RunStopped();
     stopped.signal.throwIfAborted();

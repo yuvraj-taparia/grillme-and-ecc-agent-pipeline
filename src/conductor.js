@@ -41,6 +41,7 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
     await clearLeftovers(run);
     const { retry, ...changes } = options;
     delete run.paused;
+    delete run.outOfMoney;
     delete run.verdict;
     if (run.stage !== 'done') {
       // All are about an earlier version of the work, and are made again at the end.
@@ -70,8 +71,9 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
       }
     } catch (e) {
       run.paused = e.message;
+      run.outOfMoney = e instanceof BudgetExhausted;
       await finishStopped(ctx, e);
-      writeReport(run, { paused: e.message, fix: e.fix, outOfMoney: e instanceof BudgetExhausted });
+      writeReport(run, { paused: e.message, fix: e.fix });
       if (!signal?.aborted) tell(`Stopped: ${e.message.split('\n')[0]}`); // whoever pressed stop already knows
       throw e;
     }
@@ -109,13 +111,19 @@ async function judge(run, git) {
   run.verdict = verdict(run, await git.trunkTree().catch(() => undefined));
 }
 
-const gitFor =(run, { signal, worktrees } = {}) =>
+const gitFor = (run, { signal, worktrees } = {}) =>
   createGit(run.dir, {
     signal,
     trunk: run.branch,
     runId: run.id.split('-').at(-1),
     worktrees: worktrees ?? path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'ideamill', run.id),
   });
+
+/** Whether the project holds work that publishing would leave out, because it came after the proved version. */
+export async function hasLaterWork(dir) {
+  const run = loadRun(dir);
+  return Boolean(run.proof) && run.proof.tree !== (await gitFor(run).trunkTree());
+}
 
 /** Makes a finished product public. The command line asks the owner first. */
 export async function publishRun(dir, { tools = {} } = {}) {
@@ -177,6 +185,7 @@ function tryAgain(run) {
   delete run.check;
   delete run.checks;
   delete run.unproved;
+  delete run.broken;
   delete run.gaveUpOn;
   delete run.mainProved; // the later work is proved again before anything more is built on it
   delete run.works;
@@ -226,7 +235,7 @@ async function plan(ctx) {
   }
   say(`${run.name}: ${run.tickets.length} tickets.`);
 
-  const docs = { 'spec.md': `${run.spec.trim()}\n\n${mainJobDoc(run.mainJob)}`,'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
+  const docs = { 'spec.md': `${run.spec.trim()}\n\n${mainJobDoc(run.mainJob)}`, 'research.md': researchDoc(run), 'decisions.md': decisionsDoc(run) };
   const folder = existing ? path.join(cwd, 'docs', 'ideamill') : path.join(run.dir, 'docs'); // never over the owner's own docs
   fs.mkdirSync(folder, { recursive: true });
   for (const [name, text] of Object.entries(docs)) fs.writeFileSync(path.join(folder, name), `${text.trim()}\n`);

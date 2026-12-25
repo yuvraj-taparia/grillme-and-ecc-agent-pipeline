@@ -31,6 +31,7 @@ async function lookAndFix(ctx) {
   const serious = (bugs) => bugs.some((b) => b.severity === 'high') || run.tickets.some((t) => t.status === 'aside' && t.severity === 'high');
   delete run.check.skipped;
   delete run.check.short;
+  delete run.check.missed;
   let raised;
   for (let stuck = 0; ; ) {
     await buildAll(ctx); // also finishes fixes that were under way when a run was stopped
@@ -38,16 +39,18 @@ async function lookAndFix(ctx) {
     if (!looked) {
       run.check.skipped = NO_MONEY;
       run.check.short = true;
+      run.check.missed = ['customer', 'security'];
       run.check.open = run.check.open.filter((_, i) => raised?.[i].status !== 'done');
       run.check.passed = !serious(run.check.open);
       saveRun(run);
       say('The wider look was not done.');
       return;
     }
-    const { bugs, skipped, short } = looked;
+    const { bugs, skipped, short, missed } = looked;
     if (skipped) {
       // Whatever was found before the look fell short is still fixed.
       run.check.skipped = skipped;
+      run.check.missed = missed;
       if (short) run.check.short = true;
       const tickets = await raise(ctx, bugs);
       await buildAll(ctx);
@@ -123,7 +126,7 @@ async function look(ctx) {
   try {
     const where = hasPage ? `The product is running at ${site.url}` : 'The project is in this folder, installed and built.';
     const call = { cwd, label: 'check', ceiling: 'finishing' };
-    const ask = () => agent.insist(hasPage ? 'tester' : 'user',[where, spec, knownText].join('\n\n'), call);
+    const ask = () => agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), call);
     // Each gives up alone when money runs out, so what the other one found is not thrown away.
     let [customer, security] = await together([
       ask().catch(noMoney),
@@ -146,7 +149,7 @@ async function look(ctx) {
     const bugs = [...(tried ? customer.bugs.map(fromCustomer) : []), ...(security?.findings ?? []).map(fromSecurity)];
     const worthFixing = (b) => b.severity === 'high' || (b.severity === 'medium' && !b.sensitive);
     run.notes = bugs.filter((b) => !worthFixing(b)).map((b) => `(${b.severity}) ${b.title}`); // reported, never dropped
-    return { bugs: bugs.filter(worthFixing), skipped, short };
+    return { bugs: bugs.filter(worthFixing), skipped, short, missed: [...(tried ? [] : ['customer']), ...(security ? [] : ['security'])] };
   } finally {
     await site?.stop();
     await git.forget(TREE);

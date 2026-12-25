@@ -99,8 +99,10 @@ repository. Leave the goal out and it finds its own.
 ## Good to know
 
 - **Cost.** The default limit is about $30; the last session can run slightly over. With a
-  Claude subscription it counts toward your usage instead of being billed. A small page
-  with five tickets used about $8 in a real run.
+  Claude subscription it counts toward your usage instead of being billed. Expect $2 to $3
+  for each part it builds. In real runs, a small bill-splitting page had four of its five
+  parts done when it reached a $12 limit, and seven upgrades to ideamill itself took $14.58,
+  which left nothing for fixing the last problems it found.
 - **What agents can touch.** Each one gets only the tools its job needs, and is refused
   when it tries to write files outside its own folder, push, merge or deploy. Tokens in your
   environment are hidden, and tools are pointed away from saved GitHub and Vercel sign-ins.

@@ -53,6 +53,12 @@ test('the tester drives the browser it was given', () => {
   assert.ok(mcp.mcpServers.playwright.args.includes('/x/chrome'));
 });
 
+test('nobody with a browser can use it to run code on this computer', () => {
+  const browsing = all().filter((r) => r.mcp);
+  assert.deepEqual(browsing.map((r) => r.name).sort(), ['prover', 'tester']);
+  for (const r of browsing) assert.ok(r.deny.includes('mcp__playwright__browser_run_code_unsafe'), r.name);
+});
+
 test('the ones who prove the main job work like the customers, on a smaller allowance', () => {
   assert.deepEqual(loadRole('prover-cli').tools, loadRole('user').tools);
   assert.deepEqual(loadRole('prover', { browser: '/x/chrome' }).tools, []);

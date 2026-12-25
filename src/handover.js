@@ -18,24 +18,26 @@ export async function handOver(run) {
   fs.rmSync(copy, { recursive: true, force: true });
   delete run.works;
 
+  const { commit } = run.proof;
   try {
     if (run.proof.tree === (await git.trunkTree())) {
-      await git.drop(branch);
+      if (await git.point(branch, undefined, run.placed)) delete run.placed;
     } else {
-      const { commit } = run.proof;
       run.works = { commit };
       const landed = await git.messages(commit);
       run.works.removed = run.tickets.filter((t) => t.status === 'done' && !landed.includes(git.mark(t.id))).map((t) => t.id);
       if (run.mode === 'improve') {
-        await git.point(branch, commit);
-        run.works.branch = branch;
+        if (await git.point(branch, commit, run.placed)) {
+          run.works.branch = branch;
+          run.placed = commit;
+        }
       }
       await git.copy(commit, copy, path.join(root, 'works.index'));
       run.works.dir = copy;
     }
   } catch (e) {
     fs.rmSync(copy, { recursive: true, force: true }); // half a copy is worse than none
-    run.works = { ...run.works, problem: e.message };
+    run.works = { commit, ...run.works, problem: e.message };
   }
   saveRun(run);
 }

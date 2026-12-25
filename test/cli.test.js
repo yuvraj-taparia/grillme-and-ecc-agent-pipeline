@@ -106,7 +106,9 @@ describe('cli', { concurrency: 4 }, () => {
     const { home, ideamill } = setup(t, { scene: { cost: 1 } });
     const r = await ideamill(['make', 'greeting app', '--alone', '--local', '--no-preview', '--budget', '3', '--dir', 'out']);
     assert.equal(r.code, 1);
-    assert.match(r.stderr, /spending limit[\s\S]*ideamill resume/);
+    assert.match(r.stderr, /spending limit[\s\S]*ideamill resume "[^"]*" --budget \d+/, 'the same limit would only stop it again');
+    const said = r.stderr.match(/ideamill resume .*/)[0];
+    assert.ok((await ideamill(['status', 'out'])).stdout.includes(said), 'status says the same');
     assert.match((await ideamill(['status', 'out'])).stdout, /not running\. Not working yet\./);
     assert.equal((await ideamill(['resume', 'out', '--budget', '60', '--detach'])).code, 0);
     const dir = path.join(home, 'out');

@@ -77,7 +77,7 @@ A person with ideas who may not program. They are away during the run, then read
 ### Money
 - One named constant, `RESERVE_SHARE = 0.25`, in the budget module. The total limit never goes up.
 - Three ceilings: **building** may use the limit minus the reserve; **finishing** (wider look, docs, repairs of the main job, high-severity fixes) may use the limit minus one prover cap; **proof** may use the whole limit. Medium fixes are building work.
-- Each ticket records what it cost. A ticket's expected cost is the average of tickets landed in this run or, with none, the caps for one try: builder, two reviewers, and security if it is sensitive.
+- Each ticket records what it cost. A ticket's expected cost is the average of tickets landed in this run or, with none, the caps for one try: builder, two reviewers, and security if it is sensitive. The docs ticket is left out of that average, because it is far cheaper than a feature.
 - An optional ticket starts only if its expected cost fits under the building ceiling after what running tickets are still expected to use. If it does not fit, wait for running tickets to finish and look again. If it still does not fit, drop it and every optional ticket after it.
 - Running out of building money inside a ticket drops that ticket, not the run.
 - Start a wider look only if the full caps of its two agents fit. Otherwise record it as not done and go on.
@@ -88,7 +88,7 @@ A person with ideas who may not program. They are away during the run, then read
 - **Not temporary**: 400, 401, 402, 403, "not logged in", credit balance or billing, a spending limit on the Claude account, a missing `claude` command. Stop at once and say the fix, for example "Run `claude`, type `/login`, then: `ideamill resume \"<folder>\"`".
 - **Unrecognised** failure with no usable output: the quick retries of today, then stop. A setup mistake must not wait for 24 hours.
 - Quick retries stay. After them: save, then wait until one minute after the reset time if the message gives one that can be read with confidence; otherwise 1, 2, 4, 8, 16, then 30 minutes. A reset time is only a hint; the next real call decides. An unreadable or past time means growing gaps.
-- If the reset is certain to fall after the allowance ends, do not wait for nothing: treat the wait as used up now.
+- If the reset is certain to fall after the allowance ends, do not wait for nothing: stop now, and report only the time that was really waited.
 - One shared wait for all parallel agents. The 24 hours are clock time, never added up per agent. Calls about to start join the wait. No money is held while waiting, and no ticket loses an attempt.
 - Saved in `run.wait`: time used, start, reason, next try. Restarting counts the wait up to the restart and tries at once. The allowance is refilled only when a run that used it all is resumed by the person.
 - Compare against the clock in short steps, so a sleeping laptop does not stretch the wait.
@@ -127,7 +127,7 @@ One Markdown file, `.ideamill/report.md`. The program writes all of it from its 
 - **Cost**: spent, limit, time waited for Claude if any.
 - **Next step**: exactly one, with the exact command.
   - Stopped: `ideamill resume "<folder>"`, after the fix if there is one.
-  - Dropped for money: `ideamill resume "<folder>" --retry --budget N`, where N is a whole number large enough for the dropped tickets to fit under the new building ceiling, and above the present limit.
+  - Dropped for money: `ideamill resume "<folder>" --retry --budget N`, where N is a whole number above the present limit that is enough to finish: each dropped ticket at the price of the dearest so far, or what it already used if that is more, then a new proof and a wider look.
   - Not working yet, or parts failed: `ideamill resume "<folder>" --retry`.
   - Ready: open it. With a preview, `ideamill publish "<folder>"`. For improve, the merge command.
 - Everything in today's report stays under Details, including open problems, decisions and owner tasks, plus each main step with what was seen and the visit count.
