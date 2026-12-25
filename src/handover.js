@@ -25,7 +25,7 @@ export async function handOver(run) {
     } else {
       run.works = { commit };
       const landed = await git.messages(commit);
-      run.works.removed = run.tickets.filter((t) => t.status === 'done' && !landed.includes(git.mark(t.id))).map((t) => t.id);
+      run.works.removed = run.tickets.filter((t) => t.status === 'done' && !t.settled && !landed.includes(git.mark(t.id))).map((t) => t.id);
       if (run.mode === 'improve') {
         if (await git.point(branch, commit, run.placed)) {
           run.works.branch = branch;

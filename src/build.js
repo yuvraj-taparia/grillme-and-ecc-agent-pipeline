@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { expectedCost } from './budget.js';
 import { AgentFailed, BudgetExhausted } from './errors.js';
 import { readScripts, runGates, touchedChecks } from './gates.js';
@@ -20,6 +21,7 @@ const ceilingFor = (t) => (t.kind === 'docs' || t.repair || (t.id.startsWith('B'
 export async function buildAll(ctx, { mainOnly = false } = {}) {
   const { run, git, host, say, parallel = 3 } = ctx;
   await host.sync();
+  await host.openIssues(run.tickets.filter((t) => ['todo', 'building'].includes(t.status))); // any that a stop left without one
   for (const t of run.tickets) if (t.status === 'building') t.status = 'todo';
 
   const active = new Map();
@@ -147,6 +149,7 @@ async function buildTicket(ctx, ticket, ahead) {
   async function tryOnce() {
     const last = ticket.history.at(-1);
     let report;
+    const failed = (problem) => problem && { ...problem, said: [report.summary, report.root_cause && `Cause: ${report.root_cause}`, ...report.concerns.map((c) => `Concern: ${c}`)].filter(Boolean).join('\n').slice(0, 3000) };
     try {
       report = await agent.call(whoFor(ticket, last), brief(run, ticket), forTicket());
     } catch (e) {
@@ -158,33 +161,40 @@ async function buildTicket(ctx, ticket, ahead) {
     }
     ctx.fixtures?.(cwd);
     await git.commitAll(cwd, `${ticket.id}: ${report.summary.split('\n')[0].slice(0, 100)}`);
-    if (!(await git.changes(cwd)).length) return { kind: 'checks', detail: 'Nothing was changed.' };
+    if (!(await git.changes(cwd)).length) {
+      if (ticket.kind === 'docs' && fs.readdirSync(cwd).some((f) => /^readme(\.\w+)?$/i.test(f))) {
+        ticket.settled = true; // already right
+        return null;
+      }
+      return failed({ kind: 'checks', detail: 'Nothing was changed.', needless: true });
+    }
 
     const checked = await check();
-    if (checked) return checked;
-    const reviewed = ticket.kind === 'docs' ? null : await review();
-    if (reviewed) return reviewed;
+    if (checked) return failed(checked);
+    const reviewed = ticket.kind === 'docs' ? null : await review(report);
+    if (reviewed) return failed(reviewed);
 
     await claimLanding();
     const collided = await land(report);
     // After a collision it keeps its turn, or others could land first every time and it would never get in.
     if (collided?.kind !== 'collision') leave = leave();
-    return collided;
+    return failed(collided);
   }
 
   async function check() {
     // One ticket at a time: checks competing for the computer run into time limits, and good work fails.
     const next = await takeTurn(ctx, 'checking');
     const { ok, failures } = await runGates({ git, cwd, ticket, locked: run.locked, signal: ctx.signal }).finally(next);
-    return ok ? null : { kind: 'checks', detail: failures.map((f) => `### ${f.gate}\n${f.detail}`).join('\n\n') };
+    return ok ? null : { kind: 'checks', detail: failures.map((f) => `### ${f.gate}\n${f.detail}`).join('\n\n'), needless: failures.every((f) => f.gate === 'tests prove the change') };
   }
 
-  async function review() {
+  async function review(report) {
+    const claims = report.concerns.length || ticket.history.length ? `\n\nEarlier findings, and what whoever did the work says. These are claims: judge them against the code and the spec.\n\n${data('claims', [...ticket.history.filter((h) => h.kind === 'review').map((h) => `Found earlier: ${h.detail}`), ...report.concerns].join('\n'))}` : '';
     const touched = await touchedChecks(git, cwd);
     const warning = touched.length
       ? `\n\nThis changed old tests or check settings. Read each of these changes. If one was weakened to let the work through, that is \`high\`: ${touched.join(', ')}`
       : '';
-    const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.${warning}\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}`;
+    const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.${warning}\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}${claims}`;
     const jobs = [
       ['reviewer', job('Your axis is **Spec**.')],
       ['reviewer', job('Your axis is **Standards**.')],
@@ -250,17 +260,19 @@ const ticketText = (t) =>
   [`# ${t.id}: ${t.title}`, t.what, `Test through: ${t.testThrough}`, `Criteria:\n${t.criteria.map((c) => `- ${c}`).join('\n')}`].join('\n\n');
 
 function brief(run, ticket) {
+  const leftOut = run.tickets.filter((t) => t.status === 'aside').map((t) => `- ${t.title}`);
   const built = run.tickets.filter((t) => t.status === 'done').map((t) => `- ${t.title}`);
   const parts = [
     data('spec', run.spec),
     data('decisions', listDecisions(run.decisions)),
+    ...(ticket.kind === 'docs' && leftOut.length ? [`Planned but left out, so do not describe these as working:\n${leftOut.join('\n')}`] : []),
     run.mode === 'improve'
       ? `This project already exists. Read it first and keep to its own ways. Its checks, which are locked: ${['typecheck', 'lint', 'test', 'build'].filter((s) => run.locked[s]).map((s) => `npm run ${s}`).join(', ')}.\n\nFinished so far this time:\n${built.join('\n') || 'Nothing yet.'}`
       : `Already built:\n${built.join('\n') || 'Nothing yet. You are starting from an empty folder.'}`,
     `Your job:\n\n${ticketText(ticket)}`,
   ];
   if (ticket.history.length) {
-    const tries = ticket.history.map((h, i) => `## Try ${i + 1}: ${h.kind}\n\n${h.detail}`);
+    const tries = ticket.history.map((h, i) => `## Try ${i + 1}: ${h.kind}\n\n${h.detail}${h.said ? `\n\nWhat that try said:\n${h.said}` : ''}`);
     parts.push(`This was tried before. The work so far is in this folder. What went wrong, latest last:\n\n${data('earlier tries', tries.join('\n\n'))}`);
   }
   return parts.join('\n\n');

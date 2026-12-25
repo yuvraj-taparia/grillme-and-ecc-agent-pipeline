@@ -90,7 +90,7 @@ export async function settle(agent, { about, questions, answers, cwd }) {
   );
   const rest = open.map((q) => {
     const d = decided.find((a) => a.id === q.id);
-    return d
+    return d?.answer.trim()
       ? { question: q.question, answer: d.answer, by: 'machine', why: d.why }
       : { question: q.question, answer: q.recommended, by: 'machine', why: 'Took the recommendation, because the decider gave no answer.' };
   });

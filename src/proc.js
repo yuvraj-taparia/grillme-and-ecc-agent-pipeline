@@ -38,7 +38,7 @@ export function agentEnv(env = process.env) {
 export const ownerEnv = (env = process.env) => pick(env, (k) => !REDIRECTS.test(k));
 
 /** Runs a command without a shell. Resolves with its result whatever the exit code. */
-export function run(cmd, args = [], { cwd, env = safeEnv(), input, timeoutMs = 10 * 60_000, signal, onStart = () => {} } = {}) {
+export function run(cmd, args = [], { cwd, env = safeEnv(), input, timeoutMs = 10 * 60_000, signal, maxOutput = MAX_OUTPUT, onStart = () => {} } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new RunStopped());
     const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -81,7 +81,7 @@ export function run(cmd, args = [], { cwd, env = safeEnv(), input, timeoutMs = 1
     const succeed = (code) =>
       finish(() => (signal?.aborted ? reject(new RunStopped()) : resolve({ code: code ?? 1, stdout, stderr, timedOut })));
 
-    child.stdout.setEncoding('utf8').on('data', (d) => (stdout = (stdout + d).slice(-MAX_OUTPUT)));
+    child.stdout.setEncoding('utf8').on('data', (d) => (stdout = (stdout + d).slice(-maxOutput)));
     child.stderr.setEncoding('utf8').on('data', (d) => (stderr = (stderr + d).slice(-MAX_OUTPUT)));
     child.on('error', (e) =>
       finish(() => {

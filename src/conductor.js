@@ -62,11 +62,20 @@ export async function conduct(dir, { say = () => {}, notify = () => {}, signal, 
 
     try {
       // Nothing is reported as shipped on a version nobody proved.
-      if (run.stage === 'ship' && (!run.proof || run.proof.tree !== (await git.trunkTree()))) run.stage = 'check';
+      if (run.stage === 'ship' && (!run.proof || run.proof.tree !== (await git.trunkTree()))) {
+        run.stage = 'check';
+        delete run.check?.finished;
+      }
       while (run.stage !== 'done') {
         say(`— ${run.stage} —`);
         await stages[run.stage](ctx);
-        run.stage = order[order.indexOf(run.stage) + 1] ?? 'done';
+        const next = order[order.indexOf(run.stage) + 1] ?? 'done';
+        if (next === 'done') {
+          // Before it counts as done, or a crash here would leave a finished run with no report.
+          await judge(run, git);
+          writeReport(run);
+        }
+        run.stage = next;
         saveRun(run);
       }
     } catch (e) {
@@ -108,7 +117,16 @@ async function finishStopped(ctx, error) {
 
 /** A trunk that cannot be read has nothing proved on it. */
 async function judge(run, git) {
-  run.verdict = verdict(run, await git.trunkTree().catch(() => undefined));
+  run.verdict = verdict(run, await git.trunkTree().catch((e) => { if (e.halt) throw e; }));
+}
+
+/**
+ * Where the agents work. Not under a folder that starts with a dot: Express 5, for one, answers 404 for every
+ * file it sends from there, and a product that works would look broken.
+ */
+export function workFolder(run) {
+  const before = path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'ideamill', run.id);
+  return process.env.XDG_CACHE_HOME || fs.existsSync(before) ? before : path.join(os.homedir(), 'ideamill-work', run.id);
 }
 
 const gitFor = (run, { signal, worktrees } = {}) =>
@@ -116,7 +134,7 @@ const gitFor = (run, { signal, worktrees } = {}) =>
     signal,
     trunk: run.branch,
     runId: run.id.split('-').at(-1),
-    worktrees: worktrees ?? path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'ideamill', run.id),
+    worktrees: worktrees ?? workFolder(run),
   });
 
 /** Whether the project holds work that publishing would leave out, because it came after the proved version. */
@@ -240,7 +258,7 @@ async function plan(ctx) {
   fs.mkdirSync(folder, { recursive: true });
   for (const [name, text] of Object.entries(docs)) fs.writeFileSync(path.join(folder, name), `${text.trim()}\n`);
   if (existing) {
-    if (!(await git.hasLanded(READING)) && (await git.commitAll(cwd, 'docs'))) await git.land(READING, 'docs: what is about to be improved, and why');
+    if (!(await git.hasLanded(READING)) && ((await git.commitAll(cwd, 'docs')) || (await git.changes(cwd)).length)) await git.land(READING, 'docs: what is about to be improved, and why');
     return git.forget(READING);
   }
   fs.copyFileSync(path.join(templates, 'gitignore'), path.join(run.dir, '.gitignore'));

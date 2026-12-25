@@ -30,6 +30,9 @@ visible result. A fresh customer must be able to follow them with nothing else t
   scripts, one real test and the thinnest useful slice of the product.
 - Every other ticket is a slice a person could try, with 2 to 6 criteria that can be
   checked by using the product. `chore` is only for work nobody could notice in use.
+- Every feature has to come with a test that fails without it. Give a ticket about looks at
+  least one criterion a test can check, or fold it into the feature it belongs to.
+- At the command line, a main job may use only plain commands: no pipes and no typed answers.
 - Aim for 3 to 8 tickets, never more than 15. Fewer, whole slices beat many slivers.
 - `blocked_by` lists real dependencies only. Tickets that can run at the same time should
   touch different files where possible; two that must edit the same file should be ordered.

@@ -9,7 +9,7 @@ import { money, quote, word } from './words.js';
 const section = (title, lines) => (lines.length ? `## ${title}\n\n${lines.join('\n')}` : null);
 /** Work that landed after the version handed over. A repair that did not help is not something they had. */
 const removed = (run) => run.tickets.filter((t) => run.works?.removed?.includes(t.id) && !t.repair);
-const built = (run) => run.tickets.filter((t) => t.status === 'done' && t.kind !== 'docs' && !run.works?.removed?.includes(t.id));
+const built = (run) => run.tickets.filter((t) => t.status === 'done' && t.kind !== 'docs' && !t.settled && !run.works?.removed?.includes(t.id));
 const missing = (run) => run.tickets.filter((t) => t.status === 'aside');
 const firstLine = (text) => text.split('\n').filter(Boolean).slice(0, 3).join(' ');
 

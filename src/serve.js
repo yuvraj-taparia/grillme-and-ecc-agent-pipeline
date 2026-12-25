@@ -65,9 +65,10 @@ export async function serve({ cwd, signal, waitMs = 60_000 }) {
   for (;;) {
     let page = null;
     for (port of [wanted, ...printedPorts(output)]) {
-      page = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-      await page?.body?.cancel();
-      if (page) break;
+      const answer = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+      await answer?.body?.cancel();
+      page = answer ?? page;
+      if (page?.ok) break; // an API may answer first, with an error for its front page
     }
     if (page?.ok) break;
     if (exited || Date.now() > deadline || signal?.aborted) {

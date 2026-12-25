@@ -108,6 +108,8 @@ repository. Leave the goal out and it finds its own.
   But builders run code they wrote, as you, on your computer, and code that went looking
   could still find those files. This is a fence, not a sealed box. For a sealed box, run it
   in a container.
+- **Where it works.** Agents work in `~/ideamill-work`, on copies of the project. It is only
+  needed while a run is going or can still be resumed.
 - **The preview link.** Vercel makes the first deploy of any new project public. So a blank
   page goes first, and your product only goes up as a preview after it. ideamill then opens
   the link as a stranger would, and the report says whether it is really private.

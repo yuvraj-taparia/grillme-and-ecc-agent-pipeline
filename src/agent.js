@@ -44,6 +44,10 @@ export function createAgent({
   };
 
   const once = async (role, task, { cwd, label, ceiling, onCost }) => {
+    // Before any money is held: if this fails, nothing is left waiting for it.
+    const systemFile = path.join(paths(run.dir).root, 'prompts', `${role.name}.md`);
+    fs.mkdirSync(path.dirname(systemFile), { recursive: true });
+    fs.writeFileSync(systemFile, role.system);
     let hold;
     for (;;) {
       if (signal?.aborted) throw new RunStopped();
@@ -57,9 +61,6 @@ export function createAgent({
     const started = Date.now();
     const number = String((run.calls += 1)).padStart(4, '0');
     let pid = null;
-    const systemFile = path.join(paths(run.dir).root, 'prompts', `${role.name}.md`);
-    fs.mkdirSync(path.dirname(systemFile), { recursive: true });
-    fs.writeFileSync(systemFile, role.system);
 
     const args = [
       '-p', '--output-format', 'json',

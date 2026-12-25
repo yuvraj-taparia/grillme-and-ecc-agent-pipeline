@@ -1,6 +1,6 @@
 import { buildAll } from './build.js';
 import { lookCost } from './budget.js';
-import { BudgetExhausted } from './errors.js';
+import { AgentFailed, BudgetExhausted } from './errors.js';
 import { install, runChecks } from './gates.js';
 import { newTicket } from './plan.js';
 import { proveMain } from './prove.js';
@@ -20,7 +20,7 @@ export async function checkProduct(ctx) {
   run.check ??= { looks: [], open: [], passed: false };
   delete run.checks; // whatever GitHub said was about an earlier version
   if (!(await proveMain(ctx))) return; // no wider look or docs for something that does not work
-  await lookAndFix(ctx);
+  if (!run.check.finished) await lookAndFix(ctx);
   await writeDocs(ctx);
   await proveMain(ctx);
 }
@@ -33,8 +33,12 @@ async function lookAndFix(ctx) {
   delete run.check.short;
   delete run.check.missed;
   let raised;
+  let seen;
   for (let stuck = 0; ; ) {
     await buildAll(ctx); // also finishes fixes that were under way when a run was stopped
+    // No fix got in, so a look would only find the same. Unless there was nothing to fix: then someone has to look afresh.
+    if (raised && !raised.some(needless) && (await ctx.git.trunkTree()) === seen) return finished(run);
+    seen = await ctx.git.trunkTree();
     const looked = canLook(ctx) ? await look(ctx) : null;
     if (!looked) {
       run.check.skipped = NO_MONEY;
@@ -61,22 +65,28 @@ async function lookAndFix(ctx) {
       return;
     }
     const before = run.check.looks.at(-1);
+    // A look that was not told about these did not miss them: whatever is still wrong is in `bugs`.
+    for (const t of run.tickets) if (needless(t)) Object.assign(t, { status: 'done', settled: true });
     run.check.looks.push(bugs.length);
     run.check.open = bugs;
     stuck = before !== undefined && bugs.length >= before ? stuck + 1 : 0;
     run.check.passed = !serious(bugs);
     saveRun(run);
     say(bugs.length ? `Look ${run.check.looks.length}: ${bugs.length} thing(s) to fix` : `Look ${run.check.looks.length}: nothing to fix`);
-    if (!bugs.length || stuck >= MAX_WITHOUT_PROGRESS || run.check.looks.length >= MAX_LOOKS) return;
+    if (!bugs.length || stuck >= MAX_WITHOUT_PROGRESS || run.check.looks.length >= MAX_LOOKS) return finished(run);
     raised = await raise(ctx, bugs);
   }
 }
 
+/** Set aside only because there was nothing left to fix. */
+const needless = (t) => t.status === 'aside' && t.severity && !t.repair && t.history.at(-1)?.needless;
+
 const canLook = ({ run, budget }) => budget.fits(lookCost(run), 'finishing');
 
-function noMoney(e) {
-  if (e instanceof BudgetExhausted) return null;
-  throw e;
+/** Kept, so that carrying on after a stop does not pay for the look again. */
+function finished(run) {
+  run.check.finished = true;
+  saveRun(run);
 }
 
 async function raise({ run, host }, bugs) {
@@ -90,10 +100,12 @@ async function raise({ run, host }, bugs) {
 
 async function writeDocs(ctx) {
   const { run, host } = ctx;
-  if (!run.tickets.some((t) => t.id === 'D1')) {
-    const existing = run.mode === 'improve';
+  const docs = run.tickets.filter((t) => t.kind === 'docs');
+  const covers = run.tickets.filter((t) => t.kind !== 'docs' && t.status === 'done').map((t) => t.id);
+  if (!docs.length || (docs.at(-1).status === 'done' && docs.at(-1).covers && covers.some((id) => !docs.at(-1).covers.includes(id)))) {
+    const existing = run.mode === 'improve' || docs.length > 0;
     const what = existing ? 'Bring the README and other docs up to date with what changed. Keep their style and leave the rest alone.' : 'Write the README for the finished product.';
-    run.tickets.push(newTicket({ id: 'D1', title: existing ? 'Update the docs' : 'Write the README', kind: 'docs', what, testThrough: 'reading it', criteria: ['Every command in it works'] }));
+    run.tickets.push(newTicket({ id: `D${docs.length + 1}`, covers, title: existing ? 'Update the docs' : 'Write the README', kind: 'docs', what, testThrough: 'reading it', criteria: ['Every command in it works'] }));
     saveRun(run);
     await host.openIssues(run.tickets);
   }
@@ -112,9 +124,9 @@ export async function buildMain({ run, git, signal }, name = TREE, from) {
 async function look(ctx) {
   const { run, agent, git, signal } = ctx;
   const cwd = await buildMain(ctx);
-  const known = run.tickets.filter((t) => t.severity && t.status === 'aside').map((t) => `- ${t.title}`);
+  const known = run.tickets.filter((t) => t.status === 'aside' && !needless(t)).map((t) => `- ${t.title}`);
   const spec = data('spec', run.spec);
-  const knownText = known.length ? `Known, so do not report these again:\n${known.join('\n')}` : '';
+  const knownText = known.length ? `Known to be missing or broken, so do not report these again:\n${known.join('\n')}` : '';
   const hasPage = run.mode === 'improve' ? run.hasPage : true;
   let site;
   if (hasPage) try {
@@ -127,20 +139,30 @@ async function look(ctx) {
     const where = hasPage ? `The product is running at ${site.url}` : 'The project is in this folder, installed and built.';
     const call = { cwd, label: 'check', ceiling: 'finishing' };
     const ask = () => agent.insist(hasPage ? 'tester' : 'user', [where, spec, knownText].join('\n\n'), call);
+    let failed;
+    let short = false;
+    const noAnswer = (e) => {
+      if (e instanceof AgentFailed) failed = e.message;
+      else if (e instanceof BudgetExhausted) short = true;
+      else throw e;
+      return null;
+    };
     // Each gives up alone when money runs out, so what the other one found is not thrown away.
     let [customer, security] = await together([
-      ask().catch(noMoney),
-      agent.insist('security', `Review the whole product in this folder, not one change.\n\n${spec}`, call).catch(noMoney),
+      ask().catch(noAnswer),
+      agent.insist('security', `Review the whole product in this folder, not one change.
+
+${spec}
+
+${knownText}`, call).catch(noAnswer),
     ]);
-    let short = !customer || !security;
     const barelyTried = () => (hasPage ? !site.visits() : customer.opened && customer.tried.length < 3);
     if (customer && barelyTried()) {
-      const again = await ask().catch(noMoney);
+      const again = await ask().catch(noAnswer);
       if (again) customer = again;
-      else short = true;
     }
     const tried = Boolean(customer) && !barelyTried();
-    const skipped = short ? NO_MONEY : tried ? undefined : `The customer never opened the product or barely tried it. It said: ${customer.verdict}`;
+    const skipped = short ? NO_MONEY : failed ? failed : tried ? undefined : `The customer never opened the product or barely tried it. It said: ${customer.verdict}`;
     if (tried) {
       if (!customer.opened) customer.bugs.push({ title: 'The product does not open', severity: 'high', shows_in_a_test: false, steps: ['Open it'], expected: 'It opens', actual: customer.verdict });
       run.check.scores = customer.scores;

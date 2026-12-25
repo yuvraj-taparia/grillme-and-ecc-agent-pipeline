@@ -9,10 +9,11 @@ import { paths, saveRun } from './store.js';
  */
 export async function clearLeftovers(run) {
   run.holds ??= {};
-  const ours = path.join(paths(run.dir).root, 'prompts');
+  // Without a UTF-8 locale, ps does not print accents as they are.
+  const ours = new RegExp(path.join(paths(run.dir).root, 'prompts').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/[^\x20-\x7e]+/g, '.+'));
   for (const { cap, pid } of Object.values(run.holds)) {
-    const command = isAlive(pid) ? (await exec('ps', ['-ww', '-o', 'command=', '-p', String(pid)])).stdout : '';
-    if (command.includes(ours)) {
+    const command = isAlive(pid) ? (await exec('ps', ['-ww', '-o', 'command=', '-p', String(pid)]).catch(() => null))?.stdout ?? '' : '';
+    if (ours.test(command)) {
       try {
         process.kill(-pid, 'SIGKILL');
       } catch {

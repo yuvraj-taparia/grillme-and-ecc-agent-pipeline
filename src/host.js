@@ -31,25 +31,36 @@ function githubHost({ run, git, signal, ghBin = 'gh', env = ownerEnv(), retryMs 
   }
   const signedIn = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
   const remote = (args) => git.run([...signedIn, ...args], { env });
+  const makeLabel = () => gh(['label', 'create', NEEDS_HUMAN, '--force', '--color', 'D93F0B', '--description', 'ideamill could not finish this']);
   const numberIn = (url) => Number(url.match(/\/(\d+)\s*$/)[1]);
 
   const host = {
     kind: 'github',
 
     async prepare() {
-      if (run.repo) return host.sync();
+      if (run.repo) {
+        await makeLabel(); // a stop may have come before it was made, and nothing can be set aside without it
+        return host.sync();
+      }
       if (!(await git.run(['remote'])).split('\n').includes('origin')) await create();
       if (!(await remote(['ls-remote', '--heads', 'origin', 'main'])).trim()) await remote(['push', '-q', '-u', 'origin', 'main']);
       const { nameWithOwner, url } = JSON.parse(await gh(['repo', 'view', '--json', 'nameWithOwner,url']));
       run.repo = { name: nameWithOwner, url };
       saveRun(run);
-      await gh(['label', 'create', NEEDS_HUMAN, '--force', '--color', 'D93F0B', '--description', 'ideamill could not finish this']);
+      await makeLabel();
     },
 
     /** Brings main here up to date with main on GitHub. */
     async sync() {
+      // The owner is on another branch: move main alone, and leave theirs and their files as they are.
+      if ((await git.run(['branch', '--show-current'])).trim() !== 'main') return void (await remote(['fetch', '-q', 'origin', 'main:main']));
       await remote(['fetch', '-q', 'origin', 'main']);
-      await git.run(['merge', '-q', '--ff-only', 'origin/main']);
+      try {
+        await git.run(['merge', '-q', '--no-edit', 'origin/main']); // the owner may have commits of their own on main
+      } catch (e) {
+        await git.run(['merge', '--abort']).catch(() => {}); // never leave them in the middle of a merge
+        throw e;
+      }
     },
 
     async openIssues(tickets) {

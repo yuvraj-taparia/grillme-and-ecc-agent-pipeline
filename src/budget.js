@@ -28,12 +28,12 @@ const limitToLook = (run, need) =>
 /**
  * A limit that is enough to finish what was dropped, because someone will pay for it on our word. So each
  * ticket counts as the dearest one so far, or as what it has already used up without getting finished.
- * New work always means proving the main job and taking the wider look again.
+ * New work always means proving the main job, bringing the README up to date and taking the wider look again.
  */
 export function limitToFinish(run, dropped) {
   const dearest = Math.max(0, ...built(run.tickets).map((t) => t.cost));
   const costOf = (t) => (t.kind === 'docs' ? cap('writer') : Math.max(dearest || expectedCost(run.tickets, t), t.cost ?? 0));
-  const need = dropped.reduce((sum, t) => sum + costOf(t), 0) + (dropped.length ? cap('prover') : 0);
+  const need = dropped.reduce((sum, t) => sum + costOf(t), 0) + (dropped.length ? cap('prover') + cap('writer') : 0);
   return Math.max(limitToFit({ spent: run.spend.total, need, limit: run.options.budget }), limitToLook(run, need));
 }
 

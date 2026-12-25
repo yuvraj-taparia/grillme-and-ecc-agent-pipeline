@@ -15,8 +15,9 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
   // Named after the run, so it can never be a branch the owner made.
   const branchOf = (id) => `ideamill-${runId}/${id}`;
 
-  async function raw(args, { cwd = dir, env } = {}) {
-    return exec('git', [...SAFE, ...(identity ?? []), ...args], { cwd, env, signal });
+  async function raw(args, { cwd = dir, env, maxOutput } = {}) {
+    if (!identity && args[0] !== 'init') await findIdentity();
+    return exec('git', [...SAFE, ...(identity ?? []), ...args], { cwd, env, signal, maxOutput });
   }
 
   async function run(args, options) {
@@ -26,7 +27,7 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
   }
 
   async function findIdentity() {
-    const known = (await raw(['config', 'user.email'])).stdout.trim();
+    const known = (await exec('git', ['config', 'user.email'], { cwd: dir, signal })).stdout.trim();
     identity = known ? [] : ['-c', 'user.name=ideamill', '-c', 'user.email=ideamill@localhost'];
   }
 
@@ -92,12 +93,12 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
       if (!identity) await findIdentity();
       const tree = git.treeOf(id);
       await git.removeWorktree(id);
-      await run(['worktree', 'add', '-q', '-f', '-B', branchOf(id), tree, from]);
+      await run(['worktree', 'add', '-q', '-f', '-f', '-B', branchOf(id), tree, from]);
       return tree;
     },
 
     /** Every commit message up to `commit`. */
-    messages: async (commit) => (await run(['log', commit, '--format=%B'])).split('\n').map((line) => line.trim()),
+    messages: async (commit) => (await run(['log', commit, '-F', '--grep=Ticket: ', '--format=%B'])).split('\n').map((line) => line.trim()),
 
     /**
      * Moves a branch of ours to a commit, or removes it when there is no commit. `last` is where we left it: if it
@@ -126,13 +127,14 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
     async resumeWorktree(id) {
       const tree = git.treeOf(id);
       if (!fs.existsSync(path.join(tree, '.git')) || (await raw(['rev-parse', 'HEAD'], { cwd: tree })).code !== 0) return null;
+      fs.rmSync(path.join((await run(['rev-parse', '--absolute-git-dir'], { cwd: tree })).trim(), 'index.lock'), { force: true });
       await git.tidy(tree);
       return tree;
     },
 
     async removeWorktree(id) {
       const tree = git.treeOf(id);
-      await raw(['worktree', 'remove', '--force', tree]);
+      await raw(['worktree', 'remove', '--force', '--force', tree]);
       fs.rmSync(tree, { recursive: true, force: true });
     },
 
@@ -163,7 +165,7 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
     },
 
     async hasLanded(id) {
-      const messages = await run(['log', trunk, '--format=%B']); // not git trailers: GitHub may add lines after ours
+      const messages = await run(['log', trunk, '-F', `--grep=${git.mark(id)}`, '--format=%B']); // not git trailers: GitHub may add lines after ours
       return messages.split('\n').some((line) => line.trim() === git.mark(id));
     },
 
@@ -176,7 +178,7 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
 
     async addedLines(cwd, files) {
       if (!files.length) return [];
-      const out = await run(['diff', '-U0', ...PLAIN, `${trunk}...HEAD`, '--', ...files], { cwd });
+      const out = await run(['diff', '-U0', ...PLAIN, `${trunk}...HEAD`, '--', ...files], { cwd, maxOutput: 256 * 1024 * 1024 }); // a secret can be anywhere in it
       return out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++ ')).map((l) => l.slice(1));
     },
 
@@ -191,6 +193,13 @@ export function createGit(dir, { worktrees, signal, trunk = 'main', runId = 'run
     async tidy(cwd) {
       await run(['reset', '-q', '--hard', 'HEAD'], { cwd });
       await run(['clean', '-fdq'], { cwd });
+    },
+
+    /** Leaves only what is committed, as anyone else would get it. Returns the ignored files that went, apart from packages. */
+    async bare(cwd) {
+      const ignored = await run(['ls-files', '-o', '-i', '--exclude-standard', '--directory'], { cwd });
+      await run(['clean', '-ffdxq'], { cwd });
+      return ignored.split('\n').filter((f) => f && !f.startsWith('node_modules'));
     },
   };
   return git;

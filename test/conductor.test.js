@@ -42,7 +42,7 @@ test('one idea becomes a released product with a private preview', async (t) => 
   const s = await setup(t);
   const run = await s.go();
   assert.equal(run.stage, 'done');
-  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done', ...(run.tickets.some((x) => x.id === 'D2') && { D2: 'done' }) });
   for (const f of ['README.md', 'docs/spec.md', 'docs/research.md', 'docs/decisions.md', '.github/workflows/ci.yml', 'src/T2.js']) assert.ok(fs.existsSync(path.join(s.dir, f)), f);
   assert.deepEqual(s.github().prs.map((p) => p.state), ['merged', 'merged', 'merged', 'merged']);
   assert.equal(s.github().releases[0].tag, 'v0.1.0');
@@ -135,7 +135,7 @@ test('the next-step command builds what was dropped, without redoing finished wo
   assert.ok(Number(limit) > 8);
   const before = s.calls().length;
   const run = await s.go({ options: { retry: true, budget: Number(limit) } });
-  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done', ...(run.tickets.some((x) => x.id === 'D2') && { D2: 'done' }) });
   assert.ok(!run.tickets.some((x) => x.dropped));
   const built = s.calls().slice(before).filter((c) => c.role === 'builder').map((c) => c.prompt.match(/^# (\w+):/m)[1]);
   assert.deepEqual(built, ['T3']);
@@ -148,7 +148,7 @@ for (const [cost, budget] of [[1, 9], [1, 10], [0.75, 8], [0.5, 6], [0.3, 5]]) {
     assert.equal((await s.go()).verdict, 'Works, with parts missing');
     const [, limit] = s.report().match(/^ideamill resume ".*" --retry --budget (\d+)$/m);
     const run = await s.go({ options: { retry: true, budget: Number(limit) } });
-    assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+    assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done', ...(run.tickets.some((x) => x.id === 'D2') && { D2: 'done' }) });
     assert.equal(run.verdict, 'Ready');
   });
 }
@@ -231,7 +231,7 @@ test('stopping mid-build saves everything, and carrying on lands each ticket onc
   assert.equal(fs.existsSync(paths(s.dir).lock), false);
   s.scene({});
   const run = await s.go();
-  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done' });
+  assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'done', D1: 'done', ...(run.tickets.some((x) => x.id === 'D2') && { D2: 'done' }) });
 });
 
 test('a bad plan is sent back once with what is wrong', async (t) => {

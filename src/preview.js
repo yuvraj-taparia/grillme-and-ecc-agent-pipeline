@@ -42,8 +42,10 @@ export async function whoCanOpen(url) {
   try {
     const page = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
     await page.body?.cancel();
-    const toSignIn = page.status >= 300 && page.status < 400 && /vercel\.com|\/login|sso/.test(page.headers.get('location') ?? '');
-    if ([401, 403].includes(page.status) || toSignIn) return 'private';
+    const location = page.headers.get('location');
+    // Only Vercel's own sign-in counts. A product may send people to a sign-in page of its own, which anyone can open.
+    const toVercel = page.status >= 300 && page.status < 400 && location && /(^|\.)vercel\.com$/.test(new URL(location, url).hostname);
+    if ([401, 403].includes(page.status) || toVercel) return 'private';
     return page.ok ? 'anyone with the link' : 'unknown';
   } catch {
     return 'unknown';
@@ -65,7 +67,7 @@ export async function deployPreview({ run, cwd, ...tools }) {
   }
   const { url, target } = await deploy({ run, folder: cwd, flags: ['--environment', 'preview'], ...tools }).catch((e) => {
     // The project is gone, so start over next time: a new one needs its own blank page first.
-    if (/not found|does ?n[o']t exist|could not find|no such project/i.test(e.message)) delete run.vercel;
+    if (/project[^\n]*(not found|does ?n[o']t exist)|(could not find|no such)[^\n]*project/i.test(e.message)) delete run.vercel;
     saveRun(run);
     throw e;
   });

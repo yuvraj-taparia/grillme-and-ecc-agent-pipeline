@@ -62,6 +62,9 @@ export function slug(idea) {
   return (telling.length ? telling : words).slice(0, 4).join('-').slice(0, 50) || 'idea';
 }
 
+/** A folder's own name, made safe for GitHub and Vercel. Not shortened: the owner chose it. */
+export const repoName = (name) => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-$/, '') || 'idea';
+
 const numberFlag = (flags, name, fallback) => {
   if (flags[name] === undefined) return fallback;
   const n = Number(flags[name]);
@@ -98,7 +101,7 @@ async function start(mode, words, flags) {
   const has = await preflight({ web: mode === 'new' });
   const github = mode === 'new' && !flags.local && has.github.ok;
   Object.assign(settings, {
-    hostName: slug(path.basename(dir)),
+    hostName: repoName(path.basename(dir)),
     host: github ? 'github' : 'local',
     ci: has.github.workflows,
     preview: mode === 'new' && !flags.local && !flags['no-preview'] && has.vercel.ok ? 'vercel' : 'local',
@@ -136,7 +139,7 @@ async function work(dir, options = {}) {
 
 function resume([dir = '.'], flags) {
   const run = loadRun(dir);
-  if (run.stage === 'done' && !flags.retry) throw new Error('That run is finished. Use --retry to try again what was set aside.');
+  if (run.stage === 'done' && !flags.retry && fs.existsSync(paths(run.dir).report)) throw new Error('That run is finished. Use --retry to try again what was set aside.');
   for (const name of ['dir', 'name', 'idea-file']) if (flags[name]) throw new Error(`--${name} cannot be changed once a run has started.`);
   if (flags.local && run.repo) throw new Error(`This run already uses ${run.repo.url}, so --local cannot apply.`);
   const options = { retry: flags.retry || undefined };
@@ -152,7 +155,7 @@ function resume([dir = '.'], flags) {
 
 function status([dir = '.']) {
   const run = loadRun(dir);
-  if (run.stage === 'done') return console.log(fs.readFileSync(paths(run.dir).report, 'utf8'));
+  if (run.stage === 'done' && fs.existsSync(paths(run.dir).report)) return console.log(fs.readFileSync(paths(run.dir).report, 'utf8'));
   const pid = runningPid(run.dir);
   const lines = [`${run.name ?? 'Your idea'}: ${run.stage}, ${pid ? 'running' : 'not running'}.${!pid && run.verdict ? ` ${run.verdict}.` : ''} Spent ${money(run.spend.total)} of ${money(run.options.budget)}.`];
   if (run.questions && !run.answers && !fs.existsSync(paths(run.dir).answers)) {
@@ -180,6 +183,7 @@ function answer(words) {
   const run = loadRun(dir);
   if (!run.questions) throw new Error('It has not asked anything yet.');
   if (run.answers) throw new Error('It has already moved on from the questions.');
+  if (!given.length) throw new Error('What is the answer? Use the form Q1="your answer". It decides whatever you leave out.');
   const known = new Set(run.questions.map((q) => q.id));
   const answers = Object.fromEntries(
     given.map((g) => {

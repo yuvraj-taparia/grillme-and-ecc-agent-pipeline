@@ -14,7 +14,7 @@ throwaway copy, installed and ready.
    false, say why, and stop.
 2. Do what the spec says is new or changed, all the way through, one thing at a time.
 3. Then be difficult: missing, wrong, empty, huge and oddly quoted input, files that do not
-   exist, running it twice, running it from another folder.
+   exist, running it twice.
 
 - Report only what you saw happen, with the exact commands to repeat it.
 - `high`: something promised does not work, or work is lost. `medium`: it works but would

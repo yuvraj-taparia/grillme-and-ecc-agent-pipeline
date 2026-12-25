@@ -1,5 +1,5 @@
 import { buildAll } from './build.js';
-import { AgentFailed, RunStopped } from './errors.js';
+import { AgentFailed, BudgetExhausted, RunStopped } from './errors.js';
 import { runChecks } from './gates.js';
 import { mainJobDoc, newTicket, oneLine } from './plan.js';
 import { serve } from './serve.js';
@@ -81,7 +81,8 @@ async function perform({ run, git, agent, signal }) {
   const cwd = await git.addWorktree(TREE);
   let site;
   try {
-    const failures = await runChecks(cwd, run.locked, { signal });
+    let failures = await runChecks(cwd, run.locked, { signal });
+    if (failures.length && !signal?.aborted) failures = await runChecks(cwd, run.locked, { signal }); // a check that failed by chance is not a broken product
     if (signal?.aborted) throw new RunStopped();
     if (failures.length) return { broken: true, why: `The product does not pass its own checks.\n\n${failures.map((f) => f.detail).join('\n\n')}` };
     if (run.mode === 'improve' ? run.hasPage : true) {
@@ -106,6 +107,7 @@ async function perform({ run, git, agent, signal }) {
       try {
         answer = await agent.call(site ? 'prover' : 'prover-cli', job, { cwd, label: 'prove', ceiling: 'proof' });
       } catch (e) {
+        if (e instanceof BudgetExhausted && session) break; // the first answer was unclear, and stays so
         if (!(e instanceof AgentFailed)) throw e;
         why = e.message;
         continue;

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isAlive } from './alive.js';
+import { birthOf, isAlive } from './alive.js';
 
 export const paths = (dir) => {
   const root = path.join(dir, '.ideamill');
@@ -74,7 +74,7 @@ export function loadRun(dir) {
 /** Written to a temporary file first, so nobody ever reads half a file. */
 function writeWhole(file, value) {
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2));
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2), { flush: true }); // on the disk before it takes the old one's place
   fs.renameSync(temp, file);
 }
 
@@ -84,8 +84,11 @@ export const saveAnswers = (dir, answers) => writeWhole(paths(dir).answers, answ
 /** The process id of the conductor working on this folder, or null. */
 export function runningPid(dir) {
   const { lock } = paths(dir);
-  const pid = fs.existsSync(lock) ? Number(fs.readFileSync(lock, 'utf8')) : 0;
-  return pid && isAlive(pid) ? pid : null;
+  if (!fs.existsSync(lock)) return null;
+  const [number, birth] = fs.readFileSync(lock, 'utf8').split('\n');
+  const pid = Number(number);
+  // Another program may have the number by now. It is not ours to wait for, and certainly not to stop.
+  return pid && birth && isAlive(pid) && birthOf(pid) === birth ? pid : null;
 }
 
 export function lockRun(dir) {
@@ -94,6 +97,6 @@ export function lockRun(dir) {
   if (pid) throw new Error(`A run is already running in ${dir} (process ${pid}). If that is wrong, remove ${lock}.`);
   const unlock = () => fs.rmSync(lock, { force: true });
   unlock();
-  fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+  fs.writeFileSync(lock, `${process.pid}\n${birthOf(process.pid)}`, { flag: 'wx' });
   return unlock;
 }
