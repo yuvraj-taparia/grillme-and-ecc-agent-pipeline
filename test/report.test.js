@@ -69,6 +69,19 @@ test('with no proof there is nothing to open, what failed is said, and no link o
   assert.match(commands(part(text, 'Next step'))[0], / --retry$/);
 });
 
+test('small known problems are owned up to on the first page', (t) => {
+  const missing = (notes) => part(writeReport(make(t, { notes })), 'What is missing or was not checked');
+  assert.match(missing([]), /Nothing that I know of\./);
+  assert.match(missing(['(low) A label is highlighted']), /Nothing serious\. 1 smaller problem is listed under Details\./);
+  assert.match(missing(['(low) a', '(medium) b']), /2 smaller problems are listed under Details\./);
+});
+
+test('steps written as sentences do not get their punctuation doubled', (t) => {
+  const text = writeReport(make(t, { mainJob: [{ id: 'M1', do: 'Open the page.', see: 'A greeting.' }] }));
+  assert.match(text, /- Open the page: A greeting\.\n/);
+  assert.match(text, /M1 Open the page\. Seen: Hello\n/);
+});
+
 test('missing things are listed by title, and unanswered checks and a skipped look are said', (t) => {
   const run = make(t, {
     verdict: 'Works, with parts missing', checks: 'unanswered', releaseProblem: 'gh exploded\nlong log', waited: 0,

@@ -56,6 +56,8 @@ const problems = (run) => [
   ...run.notes.map((n) => `- ${n}`),
 ];
 
+const noStop = (text) => text.replace(/[.\s]+$/, '');
+
 /** Text from agents and errors: one short line that cannot pass for a heading of the report. */
 function plain(text) {
   const line = oneLine(String(text ?? '').replace(/\p{Cf}/gu, ''));
@@ -104,7 +106,7 @@ function whatItDoes(run, state) {
   const passed = state === NOT_WORKING ? [] : (run.mainJob ?? []).filter((m) => run.proof.steps.some((s) => s.id === m.id && s.passed));
   return [
     ...(run.pitch ? [plain(run.pitch), ''] : []),
-    ...(passed.length ? ['Tried and working:', '', ...passed.map((m) => `- ${plain(`${m.do}: ${m.see}`)}`)] : ['Nothing has been shown to work yet.']),
+    ...(passed.length ? ['Tried and working:', '', ...passed.map((m) => `- ${plain(`${noStop(m.do)}: ${m.see}`)}`)] : ['Nothing has been shown to work yet.']),
   ];
 }
 
@@ -123,7 +125,9 @@ function notThere(run, state, paused) {
     ...(state === READY ? [] : notLookedAt(run)),
     ...(run.works?.problem ? [noCopy(run)] : []),
   ];
-  return lines.length ? lines.map((l) => `- ${l}`) : ['Nothing that I know of.'];
+  if (lines.length) return lines.map((l) => `- ${l}`);
+  const small = run.notes.length;
+  return [small ? `Nothing serious. ${small} smaller problem${small === 1 ? ' is' : 's are'} listed under Details.` : 'Nothing that I know of.'];
 }
 
 function cost(run) {
@@ -192,7 +196,7 @@ function howChecked(run) {
   const { proof, check } = run;
   return [
     ...(proof ? [`- The main job was performed and all ${proof.steps.length} steps passed. ${proof.visits === null ? 'There is no page, so visits could not be counted.' : `Visits counted: ${proof.visits}.`}`] : []),
-    ...(proof?.steps.map((s) => `  - ${plain(`${s.id} ${run.mainJob?.find((m) => m.id === s.id)?.do ?? ''}`)}. Seen: ${plain(s.saw)}`) ?? []),
+    ...(proof?.steps.map((s) => `  - ${plain(noStop(`${s.id} ${run.mainJob?.find((m) => m.id === s.id)?.do ?? ''}`))}. Seen: ${plain(s.saw)}`) ?? []),
     ...(check?.scores
       ? [
           `- Used like a customer ${check.looks.length} time(s). Problems found each time: ${check.looks.join(', ')}.`,
