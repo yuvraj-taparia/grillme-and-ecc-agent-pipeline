@@ -14,7 +14,7 @@ export function standInNotifier(dir) {
 
 export function tmp(t, prefix = 'ideamill-test-') {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   return dir;
 }
 
@@ -52,7 +52,12 @@ export function crew(team) {
   const agent = {
     calls,
     async call(role, task, { cwd, label } = {}) {
-      if (role === 'designer' && !team.designer) return { design: 'The plain way.', why: 'It is enough.' }; // left out of `calls` unless a test cares
+      // Left out of `calls` unless a test cares about them.
+      const quiet = {
+        'backend-designer': { design: 'The plain way.', why: 'It is enough.' }, 'frontend-designer': { design: 'The plain way.', why: 'It is enough.' },
+        'test-engineer': clean(), 'docs-reviewer': clean(), 'failure-analyst': { cause: 'a slip', where: ['x.js:1'], wrong: 'code', next: 'mend it' },
+      };
+      if (quiet[role] && !team[role]) return quiet[role];
       calls.push({ role, task, cwd, label });
       if (!team[role]) throw new Error(`nobody plays ${role}`);
       return team[role]({ role, task, cwd, label });

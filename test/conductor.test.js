@@ -121,7 +121,7 @@ test('running out of money mid-build finishes a smaller product and says what wa
   assert.equal(run.proof.steps.length, 2);
   assert.deepEqual(statuses(run), { T1: 'done', T2: 'done', T3: 'aside', D1: 'done' });
   assert.equal(run.tickets[2].dropped, true);
-  assert.equal(run.tickets[0].cost, 1.51); // with a cent for the stand-in's design
+  assert.equal(run.tickets[0].cost, 1.52); // with a cent each for the stand-in's design and its test engineer
   assert.ok(run.spend.total <= 8);
   assert.match(s.report(), /## What is missing or was not checked\n\n[^#]*Not finished, not enough money: Add T3\n/);
   assert.match(s.report(), /wider look by a customer was not done/);

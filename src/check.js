@@ -127,7 +127,7 @@ async function look(ctx) {
   const known = run.tickets.filter((t) => t.status === 'aside' && !needless(t)).map((t) => `- ${t.title}`);
   const spec = data('spec', run.spec);
   // The customer hears what it does and how it looks, not how it was to be built or what it might earn.
-  const promised = run.functional ? data('spec', `${run.functional.trim()}\n\n${mainJobDoc(run.mainJob)}\n\n## Look\n\n${run.look.trim()}`) : spec;
+  const promised = run.functional ? data('spec', `${run.functional.trim()}\n\n${mainJobDoc(run.mainJob)}${run.experience ? `\n\n# Experience\n\n${run.experience.trim()}` : ''}\n\n# Look\n\n${run.look.trim()}`) : spec;
   const knownText = known.length ? `Known to be missing or broken, so do not report these again:\n${known.join('\n')}` : '';
   const hasPage = run.mode === 'improve' ? run.hasPage : true;
   let site;
@@ -182,6 +182,7 @@ ${knownText}`, call).catch(noAnswer),
 
 const fromCustomer = (b) => ({
   title: b.title,
+  parts: ['frontend'],
   // Something only an eye can see cannot be held to "has a test that fails without the fix".
   kind: b.shows_in_a_test ? 'bug' : 'fix',
   severity: b.severity,
@@ -191,6 +192,7 @@ const fromCustomer = (b) => ({
 });
 
 const fromSecurity = (f) => ({
+  parts: ['backend'],
   title: f.problem.split('\n')[0].slice(0, 120),
   kind: 'fix',
   severity: f.severity,

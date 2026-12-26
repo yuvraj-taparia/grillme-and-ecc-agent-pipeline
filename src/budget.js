@@ -1,4 +1,5 @@
 import { BudgetExhausted } from './errors.js';
+import { designersOf, makersOf, reviewersOf } from './crew.js';
 import { loadRole } from './roles.js';
 
 /** The part of the limit that ordinary features never touch, so there is something left to finish with. */
@@ -12,14 +13,14 @@ const built = (tickets) => tickets.filter((t) => t.status === 'done' && t.kind !
 
 /** What one ticket is likely to cost: the average of those that landed, or else one try at the caps. */
 export function expectedCost(tickets, ticket) {
-  if (ticket.kind === 'docs') return cap('writer');
+  if (ticket.kind === 'docs') return cap('writer') + cap('docs-reviewer');
   const landed = built(tickets); // without the docs, which cost far less and would make everything look cheap
   if (landed.length) return landed.reduce((sum, t) => sum + t.cost, 0) / landed.length;
-  return cap('designer') + cap('builder') + 2 * cap('reviewer') + (ticket.sensitive ? cap('security') : 0) + (ticket.touches ?? []).reduce((sum, what) => sum + cap(`${what}-reviewer`), 0);
+  return [...designersOf(ticket), ...makersOf(ticket), ...reviewersOf(ticket)].reduce((sum, role) => sum + cap(role), 0);
 }
 
 /** What has to be free for a design to leave enough for `maker` to start. */
-export const designAndStart = (maker) => cap('designer') + cap(maker) * TOO_LITTLE;
+export const designAndStart = (designers, maker) => designers.reduce((sum, d) => sum + cap(d), 0) + cap(maker) * TOO_LITTLE;
 
 /** A wider look is only started if both of its agents can have their full allowance. */
 export const lookCost = (run) => cap(run.mode !== 'improve' || run.hasPage ? 'tester' : 'user') + cap('security');
@@ -35,8 +36,8 @@ const limitToLook = (run, need) =>
  */
 export function limitToFinish(run, dropped) {
   const dearest = Math.max(0, ...built(run.tickets).map((t) => t.cost));
-  const costOf = (t) => (t.kind === 'docs' ? cap('writer') : Math.max(dearest || expectedCost(run.tickets, t), t.cost ?? 0));
-  const need = dropped.reduce((sum, t) => sum + costOf(t), 0) + (dropped.length ? cap('prover') + cap('writer') : 0);
+  const costOf = (t) => (t.kind === 'docs' ? expectedCost([], t) : Math.max(dearest || expectedCost(run.tickets, t), t.cost ?? 0));
+  const need = dropped.reduce((sum, t) => sum + costOf(t), 0) + (dropped.length ? cap('prover') + cap('writer') + cap('docs-reviewer') : 0);
   return Math.max(limitToFit({ spent: run.spend.total, need, limit: run.options.budget }), limitToLook(run, need));
 }
 

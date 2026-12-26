@@ -49,10 +49,10 @@ async function box(t, tickets, team) {
   await git.commitAll(dir, 'start');
   Object.assign(run, { spec: 'the spec', tickets });
   let n = 0;
-  const agent = crew({ reviewer: clean, security: clean, builder: good, debugger: good, designer: () => ({ design: `DESIGN-${++n}`, why: `reason ${n}` }), ...team });
+  const agent = crew({ reviewer: clean, security: clean, builder: good, debugger: good, 'backend-designer': () => ({ design: `DESIGN-${++n}`, why: `reason ${n}` }), ...team });
   const ctx = { run, agent, git, say: () => {}, parallel: 3 };
   ctx.host = createHost('local', ctx);
-  const makers = () => agent.calls.filter((c) => ['designer', 'builder', 'debugger', 'writer'].includes(c.role));
+  const makers = () => agent.calls.filter((c) => ['backend-designer', 'builder', 'debugger', 'writer'].includes(c.role));
   return { run, build: () => buildAll(ctx), makers, order: () => makers().map((c) => c.role) };
 }
 
@@ -62,14 +62,14 @@ describe('the plans', { concurrency: 3 }, () => {
     const run = await s.go();
     assert.equal(run.verdict, 'Ready');
     const roles = s.calls().map((c) => c.role);
-    const firsts = ['interviewer', 'decider', 'scout', 'strategist', 'architect', 'planner', 'designer', 'builder', 'reviewer', 'prover'].map((r) => roles.indexOf(r));
+    const firsts = ['interviewer', 'decider', 'scout', 'strategist', 'architect', 'data-architect', 'ui-designer', 'tech-lead', 'planner', 'product-critic', 'backend-designer', 'builder', 'reviewer', 'prover', 'writer', 'docs-reviewer'].map((r) => roles.indexOf(r));
     assert.deepEqual(firsts, [...firsts].sort((a, b) => a - b));
     assert.ok(!firsts.includes(-1));
     const prompt = (role) => s.calls().find((c) => c.role === role).prompt;
     assert.match(prompt('architect'), /People want a greeting[^]*It greets[^]*M1: Open the page/);
     assert.match(prompt('planner'), /People want a greeting[^]*One page\.[^]*Warm yellow/);
     assert.match(prompt('builder'), /It greets[^]*Warm yellow[^]*Plain modules[^]*Design 1 for T1/);
-    for (const [name, words] of [['business-plan', /People want/], ['spec', /It greets[^]*## Main job/], ['architecture', /One page[^]*Warm yellow/], ['technical-plan', /Plain modules[^]*T1: Add T1 \(main job\)/]]) {
+    for (const [name, words] of [['business-plan', /People want/], ['design', /Type, then read[^]*Warm yellow/], ['spec', /It greets[^]*## Main job/], ['architecture', /One page[^]*One name/], ['technical-plan', /Plain modules[^]*T1: Add T1 \(main job\)/]]) {
       assert.match(fs.readFileSync(path.join(s.dir, `docs/${name}.md`), 'utf8'), words);
     }
   });
@@ -94,7 +94,7 @@ describe('the plans', { concurrency: 3 }, () => {
   });
 
   test('with every new agent paid for, following the advice about money once is still enough', async (t) => {
-    const s = whole(t, { cost: 0.5, fullPrice: true }, { budget: 9 });
+    const s = whole(t, { cost: 0.5, fullPrice: true }, { budget: 16 });
     assert.equal((await s.go()).verdict, 'Works, with parts missing');
     const [, limit] = s.report().match(/^ideamill resume ".*" --retry --budget (\d+)$/m);
     assert.equal((await s.go({ options: { retry: true, budget: Number(limit) } })).verdict, 'Ready');
@@ -105,10 +105,10 @@ describe('design and develop', { concurrency: 3 }, () => {
   test('a failed check throws the design away: design again, then develop', async (t) => {
     const s = await box(t, [ticket('T2')], { builder: ({ cwd, label }) => (write(cwd, piece(label, 'wrong')), done) });
     await s.build();
-    assert.deepEqual(s.order(), ['designer', 'builder', 'designer', 'debugger']);
+    assert.deepEqual(s.order(), ['backend-designer', 'builder', 'backend-designer', 'debugger']);
     const [, first, again, second] = s.makers().map((c) => c.task);
     assert.match(first, /DESIGN-1/);
-    assert.match(again, /now thrown away:\nDESIGN-1[^]*/);
+    assert.match(again, /now thrown away:\n# Back end\n\nDESIGN-1/);
     assert.match(again, /npm run test/);
     assert.match(second, /DESIGN-2/);
     assert.doesNotMatch(second, /DESIGN-1/, 'whoever develops only sees the design to follow');
@@ -119,7 +119,7 @@ describe('design and develop', { concurrency: 3 }, () => {
     let n = 0;
     const s = await box(t, [ticket('T2')], { reviewer: () => (n++ ? clean() : { summary: '', findings: [{ severity: 'high', where: 'x', problem: 'must be blue', fix: 'y' }] }) });
     await s.build();
-    assert.deepEqual(s.order(), ['designer', 'builder', 'designer', 'builder']);
+    assert.deepEqual(s.order(), ['backend-designer', 'builder', 'backend-designer', 'builder']);
     assert.match(s.makers()[2].task, /must be blue/);
   });
 
@@ -127,7 +127,7 @@ describe('design and develop', { concurrency: 3 }, () => {
     const bad = ({ cwd, label }) => (write(cwd, piece(label, `wrong${Math.random()}`)), done);
     const s = await box(t, [ticket('T2')], { builder: bad, debugger: bad });
     await s.build();
-    assert.deepEqual(s.order(), ['designer', 'builder', 'designer', 'debugger', 'designer', 'debugger']);
+    assert.deepEqual(s.order(), ['backend-designer', 'builder', 'backend-designer', 'debugger', 'backend-designer', 'debugger']);
     assert.equal(s.run.tickets[0].status, 'aside');
   });
 
@@ -137,7 +137,7 @@ describe('design and develop', { concurrency: 3 }, () => {
       debugger: ({ cwd }) => (write(cwd, { 'NOTES.md': 'T2 T3\n' }), done),
     });
     await s.build();
-    assert.equal(s.order().filter((r) => r === 'designer').length, 2);
+    assert.equal(s.order().filter((r) => r === 'backend-designer').length, 2);
     assert.ok(s.run.tickets.every((x) => x.status === 'done'));
   });
 
@@ -146,16 +146,16 @@ describe('design and develop', { concurrency: 3 }, () => {
     const s = await box(t, [ticket('T2')], { builder: (c) => { if (!stopped) { stopped = true; throw new RunStopped(); } return good(c); } });
     await assert.rejects(s.build(), RunStopped);
     await s.build();
-    assert.deepEqual(s.order(), ['designer', 'builder', 'builder']);
+    assert.deepEqual(s.order(), ['backend-designer', 'builder', 'builder']);
   });
 
   test('without a usable design it is still built, and documents need none', async (t) => {
     const s = await box(t, [ticket('T2'), ticket('D1', { kind: 'docs' })], {
-      designer: () => { throw new AgentFailed('no answer'); },
+      'backend-designer': () => { throw new AgentFailed('no answer'); },
       writer: ({ cwd }) => (write(cwd, { 'README.md': '# Hi\n' }), done),
     });
     await s.build();
     assert.ok(s.run.tickets.every((x) => x.status === 'done'));
-    assert.equal(s.order().filter((r) => r === 'designer').length, 1);
+    assert.equal(s.order().filter((r) => r === 'backend-designer').length, 1);
   });
 });

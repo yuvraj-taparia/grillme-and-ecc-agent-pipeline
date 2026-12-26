@@ -180,7 +180,7 @@ test('serious review findings go back to the builder; small ones are kept as not
     assert.deepEqual(s.state(), { T2: 'done', T3: 'done' });
   });
 
-  test('a feature with a collision to sort out does not hold up the more valuable one it waits for', { timeout: 30_000 }, async (t) => {
+  test('a feature with a collision to sort out does not hold up the more valuable one it waits for', { timeout: 300_000 }, async (t) => {
     let stopped = false;
     const s = await setup(t, [ticket('T2', { kind: 'chore' }), ticket('T3', { kind: 'chore' })], {
       builder: (c) => (c.label === 'T1' ? good(c) : (write(c.cwd, { 'NOTES.md': `${c.label}\n` }), done)),

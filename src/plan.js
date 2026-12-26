@@ -85,6 +85,7 @@ export const toTickets = ({ tickets }, { existing = false } = {}) =>
       sensitive: t.sensitive,
       main: Boolean(t.main),
       touches: [...new Set(t.touches ?? [])],
+      parts: [...new Set(t.parts ?? [])],
     }),
   );
 

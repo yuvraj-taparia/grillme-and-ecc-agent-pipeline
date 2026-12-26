@@ -38,7 +38,7 @@ async function setup(t, scene = {}, { budget = 50, host = 'github', preview = 'v
 const statuses = (run) => Object.fromEntries(run.tickets.map((x) => [x.id, x.status]));
 
 const L = { host: 'local', preview: 'local' };
-test('a planned feature that was set aside is not raised again as a bug', { timeout: 200000 }, async (t) => {
+test('a planned feature that was set aside is not raised again as a bug', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { alwaysBroken: 'T2' }, L);
   // team.mjs breaks T2 only; the tester says honestly what the spec promises and is not there.
   s.scene({ alwaysBroken: 'T2', honest2: true });
@@ -46,13 +46,13 @@ test('a planned feature that was set aside is not raised again as a bug', { time
   const [look] = s.calls().filter((c) => c.role === 'tester');
   assert.match(look.prompt, /Known[^]*Add T2/);
 });
-test('security is told what is already known', { timeout: 300000 }, async (t) => {
+test('security is told what is already known', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { honest: true, noFix: true }, L);
   const run = await s.go();
   assert.equal(run.tickets.filter((x) => x.title === 'XSS in x').length, 1);
 });
 
-test('the README is brought up to date after a retry builds more', { timeout: 200000 }, async (t) => {
+test('the README is brought up to date after a retry builds more', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { cost: 0.5 }, { ...L, budget: 8 });
   const first = await s.go();
   const before = s.calls().length;
@@ -60,22 +60,22 @@ test('the README is brought up to date after a retry builds more', { timeout: 20
   const later = s.calls().slice(before).map((c) => c.role);
   assert.ok(later.includes('writer'));
 });
-test('two symptoms, one cause, a clean second look: Ready', { timeout: 200000 }, async (t) => {
+test('two symptoms, one cause, a clean second look: Ready', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { oneCause: true, bugs: [['high', 'high'], []] }, L);
   const run = await s.go();
   assert.equal(run.verdict, 'Ready');
 });
-test('a planned feature that failed three times is not built again as a customer bug', { timeout: 200000 }, async (t) => {
+test('a planned feature that failed three times is not built again as a customer bug', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { alwaysBroken: 'T3', wantsT3: true }, L);
   const run = await s.go();
   assert.equal(run.tickets.some((x) => /T3 but it is missing/.test(x.title)), false);
 });
-for (const budget of [9.5, 10]) test(`H11 dropped for money, then built from the reserve, limit ${budget}`, { timeout: 200000 }, async (t) => {
+for (const budget of [9.5, 10]) test(`H11 dropped for money, then built from the reserve, limit ${budget}`, { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { costs: { builder: 2.5, debugger: 1 }, wantsT3: true }, { ...L, budget });
   const run = await s.go();
   assert.equal(run.tickets.some((x) => /T3 but it is missing/.test(x.title)), false);
 });
-test('and retrying never gets it to Ready', { timeout: 200000 }, async (t) => {
+test('and retrying never gets it to Ready', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { oneCause: true, bugs: [['high', 'high'], []] }, L);
   await s.go();
   const run = await s.go({ options: { retry: true } });

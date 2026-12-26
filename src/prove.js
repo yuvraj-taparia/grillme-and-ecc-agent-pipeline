@@ -47,6 +47,7 @@ export async function proveMain(ctx, options) {
       kind: result.showsInATest ? 'bug' : 'fix',
       main: true,
       repair: true,
+      parts: ['frontend'],
       sensitive: run.tickets.some((t) => t.main && t.sensitive), // it may land after the wider look, so nobody else would check
       severity: 'high',
       what: `The main job does not work.\n\n${result.why}\n\n${mainJobDoc(run.mainJob)}`,

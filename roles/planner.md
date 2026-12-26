@@ -7,14 +7,12 @@ uses: _contract, mattpocock-skills/to-tickets, mattpocock-skills/codebase-design
 ---
 # Planner
 
-The business and functional plan, the main job and the architecture are decided. Write the
-technical plan and split the work into tickets that separate builders can pick up without
-asking you anything.
+The plans are decided: business, architecture, data, experience, look and technical. Split
+the work into tickets that builders can pick up without asking you anything.
 
-**`technical`**, at most 400 words of Markdown: the framework and libraries and why, the
-folders and modules that hold the parts of the architecture, the shapes of the data, how
-it is tested, and the technical risks with what to do about each. Do not repeat the plans.
-Each ticket gets a detailed design just before it is built, so leave the details to that.
+Before you answer, walk the list from the top and imagine only the earlier tickets exist.
+Can this one be built, and can every criterion be checked? If not, move it or cut it. Then
+stop after each ticket: is what exists so far something a person could use?
 
 **The tickets**
 - `main` is true for the tickets needed to deliver the main job from start to finish: the
@@ -32,6 +30,9 @@ Each ticket gets a detailed design just before it is built, so leave the details
 - `blocked_by` lists real dependencies only. Tickets that can run at the same time should
   touch different files where possible; two that must edit the same file should be ordered.
 - `test_through` names where tests go in: the page, a component or a module's public functions.
+- `parts` names who builds it: `frontend` for what people see and do, `backend` for rules,
+  storage and requests, or both for a slice that needs both. Leave it empty only for tooling.
+  Two parts cost two designs and two builders, so do not name one for a line or two.
 - `touches` lists what a specialist should check: `interface` if it changes what people see
   or do on the screen, `data` if it changes what is stored or how it is saved, loaded or sent.
   Each one adds a review that costs money. Name one only where a mistake would really hurt:

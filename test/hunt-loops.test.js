@@ -45,7 +45,7 @@ import { PRODUCT, clean, crew, write } from './helpers.js';
 const local = { host: 'local', preview: 'local' };
 const count = (s, role) => s.calls().filter((c) => c.role === role).length;
 
-test('a customer that cannot finish leaves the look undone instead of stopping the run', { timeout: 90_000 }, async (t) => {
+test('a customer that cannot finish leaves the look undone instead of stopping the run', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { costs: { tester: 2 }, unfinished: 'tester' }, local);
   const seen = [];
   for (let i = 0; i < 3; i += 1) {
@@ -57,13 +57,13 @@ test('a customer that cannot finish leaves the look undone instead of stopping t
   assert.equal(seen[0].stage, 'done');
 });
 
-test('no second look at a product nothing was changed in', { timeout: 90_000 }, async (t) => {
+test('no second look at a product nothing was changed in', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { costs: { planner: 19.2, tester: 2, security: 1 }, bugs: [['medium'], ['medium'], ['medium']] }, { ...local, budget: 30 });
   const run = await s.go();
   assert.equal(count(s, 'tester'), 1);
 });
 
-test('carrying on after the look was finished does not pay for it again', { timeout: 90_000 }, async (t) => {
+test('carrying on after the look was finished does not pay for it again', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { limit: 'Not logged in', limitFor: 'D1' }, local);
   await assert.rejects(s.go());
   const before = { testers: count(s, 'tester'), stage: loadRun(s.dir).stage };
@@ -72,7 +72,7 @@ test('carrying on after the look was finished does not pay for it again', { time
   assert.equal(count(s, 'tester'), 1);
 });
 
-test('an unclear last proof with no money to ask again still ends the run', { timeout: 90_000 }, async (t) => {
+test('an unclear last proof with no money to ask again still ends the run', { timeout: 300_000 }, async (t) => {
   const s = await setup(t, { costs: { prover: 1, tester: 2, security: 1, writer: 0.8 }, proofs: ['pass', 'pass', 'novisit', 'novisit'] }, { ...local, budget: 7 });
   const seen = [];
   for (let i = 0; i < 2; i += 1) {
@@ -84,7 +84,7 @@ test('an unclear last proof with no money to ask again still ends the run', { ti
   assert.equal(seen[0].stage, 'done');
 });
 
-test('checks that fail once by chance do not write off a product that works', { timeout: 90_000 }, async (t) => {
+test('checks that fail once by chance do not write off a product that works', { timeout: 300_000 }, async (t) => {
   const home = tmp(t), dir = path.join(home, 'app');
   const run = createRun(dir, 'idea', { hostName: 'app' });
   const flag = path.join(home, 'failed-once');

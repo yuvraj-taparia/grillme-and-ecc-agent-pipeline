@@ -17,11 +17,12 @@ For a picture of the whole team at work, download `docs/ideamill-map.html` and o
 | Grill | Interviewer, decider | One round of questions. Skip any, or all, and it decides |
 | Research | Scout | What competitors do well and badly, and what version one needs |
 | Business and functional plan | Strategist | Who it is for, why they would pick it, what it does, and the main job in steps |
-| Architecture and overall design | Architect | The parts, how data moves, the screens and the look |
-| Technical plan | Planner | Libraries, data, risks, and the work split into GitHub issues |
-| Challenge the plans | Critic | Someone who wrote none of it reads all of it. What would sink the product goes back to its author, once |
-| Design and develop, in a loop | Designer, builders, reviewers, interface and data specialists, debugger | For each issue: a design, then tests and code, then checks and reviews. If a check or review fails, that design is thrown away and it is designed again, then developed again |
-| Check | Prover, customer, security reviewer, writer | The main job performed in a real browser, bugs sent back to be fixed, the README, then the main job performed again |
+| Architecture and design | Systems architect, data architect, UX designer, UI designer | The parts, what is stored, every screen with its words, and the look |
+| Technical plan and tickets | Tech lead, planner | Libraries, modules and risks, then the work split into GitHub issues |
+| Challenge the plans | Product critic, technical critic | People who wrote none of it read all of it. Real mistakes go back to their author, once |
+| Design and develop, in a loop | Back-end and front-end designers and developers, full-stack builder, debugger | For each issue: a design, then tests and code by whoever it needs. If a check or review fails, that design is thrown away and it is designed again, then developed again. If two pieces of work collide, the design stays and the two are joined |
+| Checks and reviews | The program, failure analyst, test engineer, two reviewers, interface, data and security specialists | The program runs the checks and cannot be talked round. The analyst says why something failed. The test engineer says whether passing means anything |
+| Prove and finish | Prover, customer, security reviewer, writer, README tester | The main job performed in a real browser, bugs sent back to be fixed. Once the product is final: the README, someone who tries every command in it, then the main job performed again |
 | Ship | No agents | Automated checks, a release if it is Ready, a private preview and a report |
 
 The report gives one of three verdicts, decided by the program:
@@ -59,7 +60,7 @@ You need macOS or Linux (or WSL on Windows), Node.js 20 or newer, git, Chrome, a
 [Claude Code](https://claude.com/claude-code), signed in.
 
 ```bash
-git clone https://github.com/yuvraj-taparia/grillme-and-ecc-agent-pipeline && cd grillme-and-ecc-agent-pipeline && npm link
+git clone https://github.com/yuvraj-taparia/Ideamill && cd Ideamill && npm link
 ideamill doctor
 ```
 
@@ -134,6 +135,20 @@ repository. Leave the goal out and it finds its own.
 - `vendor/` holds the parts of [mattpocock/skills](https://github.com/mattpocock/skills)
   and [ECC](https://github.com/affaan-m/ecc) the team works from, unmodified, with their
   licences.
+
+### Training the team
+
+Each file in `roles/` is the handbook of one agent. `training/exams.js` holds exams with planted
+mistakes, and a program marks the answers:
+
+```bash
+npm run train                              # the whole team, about $1 of Claude usage
+npm run train data-architect               # one agent
+npm run train -- --without-handbook        # the same Claude with only a job title, to compare
+```
+
+When you change a handbook, run its exam. When an agent gets something wrong in a real run, add
+an exam for it first.
 
 Run the tests with `npm test`. They use stand-ins for Claude, GitHub and Vercel, so they
 cost nothing and need no network.

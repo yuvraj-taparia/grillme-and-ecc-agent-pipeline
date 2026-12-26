@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { designAndStart, expectedCost } from './budget.js';
+import { designersOf, makersOf, reviewersOf } from './crew.js';
 import { AgentFailed, BudgetExhausted } from './errors.js';
 import { readScripts, runGates, touchedChecks } from './gates.js';
 import { byValue, frontier, parkDependents } from './plan.js';
@@ -11,6 +12,7 @@ const MAX_ATTEMPTS = 3;
 const MAX_COLLISIONS = 3;
 const PREFIX = { scaffold: 'feat', feature: 'feat', bug: 'fix', fix: 'fix', chore: 'chore', docs: 'docs' };
 
+const PUZZLES = ['packages install', 'typecheck', 'lint', 'test', 'build', 'the app opens'];
 const UNCHANGED = 'Nothing was changed.';
 const NO_MONEY = 'There was not enough money left for it.';
 /** A planned feature the main job does not need. These are what gets left out when money runs short. */
@@ -110,6 +112,7 @@ async function buildTicket(ctx, ticket, ahead) {
     cwd = await git.addWorktree(ticket.id);
     Object.assign(ticket, { attempts: 0, collisions: 0, history: [] });
     delete ticket.design; // it may describe work that went with the folder
+    delete ticket.made;
   }
 
   try {
@@ -123,6 +126,7 @@ async function buildTicket(ctx, ticket, ahead) {
       ticket.history.push({ ...problem, design: ticket.design });
       // Whatever went wrong, the next try starts from a new design. A collision is only two good pieces of work to join.
       if (problem.kind !== 'collision') delete ticket.design;
+      delete ticket.made;
       ticket[problem.kind === 'collision' ? 'collisions' : 'attempts'] += 1;
       saveRun(run);
       say(`${ticket.id} sent back (${problem.kind}): ${problem.detail.split('\n')[0].slice(0, 160)}`);
@@ -152,17 +156,36 @@ async function buildTicket(ctx, ticket, ahead) {
 
   /** Works out how, before anyone builds. Saved, so a stop does not pay for it twice. */
   async function design() {
-    if (ctx.budget && !ctx.budget.fits(designAndStart(whoFor(ticket, ticket.history.at(-1))), ceilingFor(ticket))) return; // the last money goes to the work itself
+    if (ctx.budget && !ctx.budget.fits(designAndStart(designersOf(ticket), makersOf(ticket, ticket.history.at(-1))[0]), ceilingFor(ticket))) return; // the last money goes to the work itself
     try {
-      const made = await agent.insist('designer', brief(run, ticket, { designing: true }), forTicket());
-      if (!made.design.trim()) return;
-      ticket.design = `${made.design.trim()}\n\nWhy: ${made.why.trim()}`;
+      let designs = '';
+      for (const role of designersOf(ticket)) {
+        const before = designs ? `\n\nThe back-end design for this ticket, to build on:\n\n${data('back-end design', designs)}` : '';
+        const made = await agent.insist(role, `${brief(run, ticket, { designing: true })}${before}`, forTicket());
+        if (!made.design.trim()) continue;
+        designs += `${designs ? '\n\n' : ''}# ${role === 'backend-designer' ? 'Back end' : 'Front end'}\n\n${made.design.trim()}\n\nWhy: ${made.why.trim()}`;
+        say(`${ticket.id} ${ticket.history.length ? 'designed again' : 'designed'} (${role}): ${made.why.trim().split('\n')[0].slice(0, 160)}`);
+      }
+      if (designs) ticket.design = designs;
       saveRun(run);
-      say(`${ticket.id} ${ticket.history.length ? 'designed again' : 'designed'}: ${made.why.trim().split('\n')[0].slice(0, 160)}`);
     } catch (e) {
       if (!(e instanceof AgentFailed)) throw e;
       say(`${ticket.id} goes ahead without a design: ${e.message.split('\n')[0]}`); // the plans and the ticket still say what to build
     }
+  }
+
+  /** Has the work done by whoever this ticket needs, one after the other. Saved in between, so a stop repeats nobody. */
+  async function make(last) {
+    const reports = (ticket.made ??= []);
+    for (const role of makersOf(ticket, last).slice(reports.length)) {
+      const before = reports.length ? `\n\nThe back-end developer went first. Their work is in this folder:\n\n${data('back-end work', [reports[0].summary, ...reports[0].concerns].join('\n'))}` : '';
+      const report = await agent.call(role, `${brief(run, ticket)}${before}`, forTicket());
+      ctx.fixtures?.(cwd);
+      await git.commitAll(cwd, `${ticket.id}: ${report.summary.split('\n')[0].slice(0, 100)}`);
+      reports.push(report);
+      saveRun(run);
+    }
+    return { ...reports.at(-1), summary: reports.map((r) => r.summary).join('\n\n'), concerns: reports.flatMap((r) => r.concerns) };
   }
 
   /** One go at the ticket. Returns what went wrong, or null once it has landed. */
@@ -172,7 +195,7 @@ async function buildTicket(ctx, ticket, ahead) {
     const failed = (problem) => problem && { ...problem, said: [report.summary, report.root_cause && `Cause: ${report.root_cause}`, ...report.concerns.map((c) => `Concern: ${c}`)].filter(Boolean).join('\n').slice(0, 3000) };
     try {
       if (!ticket.design && ticket.kind !== 'docs' && last?.kind !== 'collision') await design();
-      report = await agent.call(whoFor(ticket, last), brief(run, ticket), forTicket());
+      report = await make(last);
     } catch (e) {
       if (!(e instanceof AgentFailed || e instanceof BudgetExhausted)) throw e;
       ctx.fixtures?.(cwd);
@@ -192,7 +215,7 @@ async function buildTicket(ctx, ticket, ahead) {
 
     const checked = await check();
     if (checked) return failed(checked);
-    const reviewed = ticket.kind === 'docs' ? null : await review(report);
+    const reviewed = await review(report);
     if (reviewed) return failed(reviewed);
 
     await claimLanding();
@@ -206,7 +229,22 @@ async function buildTicket(ctx, ticket, ahead) {
     // One ticket at a time: checks competing for the computer run into time limits, and good work fails.
     const next = await takeTurn(ctx, 'checking');
     const { ok, failures } = await runGates({ git, cwd, ticket, locked: run.locked, signal: ctx.signal }).finally(next);
-    return ok ? null : { kind: 'checks', detail: failures.map((f) => `### ${f.gate}\n${f.detail}`).join('\n\n'), needless: failures.every((f) => f.gate === 'tests prove the change') };
+    if (ok) return null;
+    const needless = failures.every((f) => f.gate === 'tests prove the change');
+    const detail = failures.map((f) => `### ${f.gate}\n${f.detail}`).join('\n\n');
+    const found = failures.some((f) => PUZZLES.includes(f.gate)) && ticket.attempts + 1 < MAX_ATTEMPTS ? await analyse(detail) : '';
+    return { kind: 'checks', detail: `${detail}${found}`, needless };
+  }
+
+  /** Someone who did not make it says why the checks fail, so the next design starts from the cause. A help, never a must. */
+  async function analyse(detail) {
+    try {
+      const a = await agent.call('failure-analyst', `These checks failed on the work in this folder. The change is \`git diff ${run.branch}...HEAD\`.\n\n${ticketText(ticket)}\n\n${data('failed checks', detail)}`, forTicket());
+      return `\n\n### What the failure analyst found\nCause: ${a.cause}\nWhere: ${a.where.join(', ')}\nWrong: ${a.wrong}\nNext: ${a.next}`;
+    } catch (e) {
+      if (e instanceof AgentFailed || e instanceof BudgetExhausted) return '';
+      throw e;
+    }
   }
 
   async function review(report) {
@@ -216,12 +254,12 @@ async function buildTicket(ctx, ticket, ahead) {
       ? `\n\nThis changed old tests or check settings. Read each of these changes. If one was weakened to let the work through, that is \`high\`: ${touched.join(', ')}`
       : '';
     const job = (instruction) => `${instruction}\n\nThe change is \`git diff ${run.branch}...HEAD\` in this folder.${warning}\n\n${ticketText(ticket)}\n\n${data('spec', run.spec)}\n\nThe spec describes the whole product. This ticket is one part of it, and other tickets do the rest. Something the spec asks for but this ticket does not is not a finding, unless this change breaks it.${ticket.design ? `\n\nThe design it was built from, for information. The ticket and the spec decide, not this:\n\n${data('design', ticket.design)}` : ''}${claims}`;
-    const jobs = [
-      ['reviewer', job('Your axis is **Spec**.')],
-      ['reviewer', job('Your axis is **Standards**.')],
-      ...(ticket.touches ?? []).map((what) => [`${what}-reviewer`, job('Review this one change.')]),
-      ...(ticket.sensitive ? [['security', job('Review this one change.')]] : []),
-    ];
+    const leftOut = run.tickets.filter((t) => t.status === 'aside').map((t) => `- ${t.title}`);
+    const axes = ['Your axis is **Spec**.', 'Your axis is **Standards**.'];
+    const jobs = reviewersOf(ticket).map((role) => [
+      role,
+      job(role === 'reviewer' ? axes.shift() : role === 'docs-reviewer' ? `Try out the README in this folder.\n\nLeft out of the product:\n${leftOut.join('\n') || 'Nothing.'}` : 'Review this one change.'),
+    ]);
     let reports;
     try {
       reports = await together(jobs.map(([role, task]) => agent.insist(role, task, forTicket())));
@@ -229,6 +267,7 @@ async function buildTicket(ctx, ticket, ahead) {
       if (!(e instanceof AgentFailed)) throw e;
       return { kind: 'review', detail: `The review could not be completed, so this cannot go in: ${e.message} Make the change smaller if you can.` };
     }
+    if (ticket.kind === 'docs') await git.tidy(cwd); // it ran things here
     const found = reports.flatMap((r) => r.findings);
     const line = (f) => `[${f.severity}] ${f.where}: ${f.problem} Fix: ${f.fix}`;
     ticket.notes = found.filter((f) => f.severity !== 'high').map(line);
@@ -270,12 +309,6 @@ async function takeTurn(ctx, what) {
   ctx.turns[what] = new Promise((ok) => (leave = ok));
   await before;
   return leave;
-}
-
-function whoFor(ticket, last) {
-  if (ticket.kind === 'docs') return 'writer';
-  if (last) return last.kind === 'review' ? 'builder' : 'debugger';
-  return ['bug', 'fix'].includes(ticket.kind) ? 'debugger' : 'builder';
 }
 
 const ticketText = (t) =>

@@ -57,7 +57,7 @@ test('a cheap README does not make features look cheaper than they are, nor the 
   const feature = { id: 'T3', kind: 'feature', status: 'todo' };
   const docs = { id: 'D1', kind: 'docs', status: 'todo' };
   assert.equal(expectedCost([{ kind: 'scaffold', status: 'done', cost: 2.5 }, { kind: 'docs', status: 'done', cost: 0.1 }, feature], feature), 2.5);
-  assert.equal(expectedCost([{ kind: 'scaffold', status: 'done', cost: 2.5 }, docs], docs), 1);
+  assert.equal(expectedCost([{ kind: 'scaffold', status: 'done', cost: 2.5 }, docs], docs), 1.75);
 });
 
 test('the new limit is whole, above the old one, and leaves room under the building ceiling', () => {

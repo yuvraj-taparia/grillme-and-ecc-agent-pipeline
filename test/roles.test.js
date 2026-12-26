@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadRole, roleNames } from '../src/roles.js';
 import { here } from './helpers.js';
 
-const TEAM = ['architect', 'builder', 'critic', 'data-reviewer', 'debugger', 'decider', 'designer', 'interface-reviewer', 'interviewer', 'planner', 'prover', 'prover-cli', 'reviewer', 'scout', 'security', 'strategist', 'tester', 'user', 'writer'];
+const TEAM = ['architect', 'backend-designer', 'backend-developer', 'builder', 'data-architect', 'data-reviewer', 'debugger', 'decider', 'docs-reviewer', 'failure-analyst', 'frontend-designer', 'frontend-developer', 'interface-reviewer', 'interviewer', 'planner', 'product-critic', 'prover', 'prover-cli', 'reviewer', 'scout', 'security', 'strategist', 'tech-lead', 'technical-critic', 'test-engineer', 'tester', 'ui-designer', 'user', 'ux-designer', 'writer'];
 const all = () => TEAM.map((n) => loadRole(n));
 
 test('the whole team is present and complete', () => {
@@ -29,7 +29,7 @@ test('every copied reference is used by someone', () => {
 
 test('only the people who write the product can change files', () => {
   const editors = all().filter((r) => r.tools.some((t) => ['Edit', 'Write', 'NotebookEdit'].includes(t)));
-  assert.deepEqual(editors.map((r) => r.name).sort(), ['builder', 'debugger', 'writer']);
+  assert.deepEqual(editors.map((r) => r.name).sort(), ['backend-developer', 'builder', 'debugger', 'frontend-developer', 'writer']);
 });
 
 test('nobody is given a way to commit, push, merge, deploy or publish', () => {
@@ -45,7 +45,7 @@ test('agents that read the open web cannot run commands or read your files', () 
 });
 
 test('the ones who ask and plan can read an existing project, but not change or run it', () => {
-  for (const name of ['interviewer', 'strategist', 'architect', 'planner', 'critic', 'designer']) assert.deepEqual(loadRole(name).tools, ['Read', 'Glob', 'Grep']);
+  for (const name of ['interviewer', 'strategist', 'architect', 'data-architect', 'ux-designer', 'ui-designer', 'tech-lead', 'planner', 'product-critic', 'technical-critic', 'backend-designer', 'frontend-designer']) assert.deepEqual(loadRole(name).tools, ['Read', 'Glob', 'Grep']);
 });
 
 test('the tester drives the browser it was given', () => {

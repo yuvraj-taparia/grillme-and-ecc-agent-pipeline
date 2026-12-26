@@ -10,7 +10,7 @@ const counted = (name) => {
   fs.writeFileSync(file, String(n + 1));
   return n;
 };
-const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: scene.sensitive === id, touches: scene.touches?.[id] ?? [], main: id === 'T1' });
+const ticket = (id, kind, blocked_by) => ({ id, title: `Add ${id}`, kind, what: `do ${id}`, test_through: 'function', criteria: [`${id} works`], blocked_by, sensitive: scene.sensitive === id, touches: scene.touches?.[id] ?? [], parts: scene.parts?.[id] ?? [], main: id === 'T1' });
 const main_job = [{ do: 'Open the page', see: 'A greeting' }, { do: 'Type a name', see: 'It greets you by name' }];
 const piece = (id) => scene.second ? {
   [`src/${id}.js`]: `export const value = '${id}';\nexport const more = 'second';\n`,
@@ -44,16 +44,32 @@ async function play({ role, prompt, cwd }) {
     case 'strategist':
       return { name: scene.name ?? 'Greeter', pitch: 'Says hello.', business: 'People want a greeting.', functional: 'It greets.', main_job: counted('strategies') < (scene.badSteps ?? 0) ? [] : main_job };
     case 'architect':
-      return { architecture: 'One page.', design: 'Warm yellow.' };
-    case 'designer':
+      return { architecture: 'One page.' };
+    case 'data-architect':
+      return { data: 'One name.' };
+    case 'ux-designer':
+      return { experience: 'Type, then read.' };
+    case 'ui-designer':
+      return { look: 'Warm yellow.' };
+    case 'tech-lead':
+      return { technical: 'Plain modules.' };
+    case 'failure-analyst':
+      return { cause: 'a slip', where: ['x.js:1'], wrong: 'code', next: 'mend it' };
+    case 'test-engineer':
+    case 'docs-reviewer':
+      return { summary: 'fine', findings: [] };
+    case 'backend-designer':
+    case 'frontend-designer':
       if (scene.noDesign) return { raw: JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 }), exit: 1 };
       return { design: `Design ${counted('designs') + 1} for ${id}`, why: 'It is the plainest.' };
     case 'planner': {
-      if (scene.improve) return { technical: 'Plain modules.', needs_a_human: [], tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
+      if (scene.improve) return { needs_a_human: [], tickets: [ticket('T1', 'feature', []), ticket('T2', 'feature', [])] };
       const bad = counted('plans') < (scene.badPlans ?? 0);
-      return { technical: 'Plain modules.', needs_a_human: ['Buy a domain'], tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
+      return { needs_a_human: ['Buy a domain'], tickets: [ticket('T1', 'scaffold', []), ticket('T2', 'feature', bad ? ['T9'] : []), ticket('T3', 'feature', ['T1'])] };
     }
     case 'builder':
+    case 'backend-developer':
+    case 'frontend-developer':
     case 'debugger':
       if (id === 'T1' && !scene.improve) write(cwd, scene.brokenScaffold ? { 'x.txt': `${Math.random()}` } : PRODUCT);
       else write(cwd, scene.alwaysBroken === id ? { 'src/x.js': `${Math.random()} (`, 'src/x.test.js': 'syntax (' } : piece(id));
@@ -64,9 +80,10 @@ async function play({ role, prompt, cwd }) {
     case 'writer':
       write(cwd, { 'README.md': '# Greeter\n' });
       return done;
-    case 'critic':
+    case 'product-critic':
+    case 'technical-critic':
       if (scene.noCritic) return { raw: JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 }), exit: 1 };
-      return { verdict: 'ok', problems: scene.critic ?? [] };
+      return { verdict: 'ok', problems: (scene.critic ?? []).filter((p) => (role === 'product-critic') === (p.plan === 'business')) };
     case 'interface-reviewer':
     case 'data-reviewer':
       return { summary: 'fine', findings: [] };
@@ -108,7 +125,7 @@ export default async (call) => {
   if (price && scene.unfinished === call.role) return result({ subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: price });
   const answer = await play(call);
   // Free unless asked, so the limits in the older tests still mean what they did.
-  if (['strategist', 'architect', 'designer', 'critic'].includes(call.role) && !scene.fullPrice) return answer;
+  if (['strategist', 'architect', 'data-architect', 'ux-designer', 'ui-designer', 'tech-lead', 'product-critic', 'technical-critic', 'backend-designer', 'frontend-designer', 'test-engineer', 'failure-analyst', 'docs-reviewer'].includes(call.role) && !scene.fullPrice) return answer;
   if (price && answer?.raw === undefined) return result({ total_cost_usd: price, structured_output: answer });
   if (!scene.cost || answer?.raw !== undefined) return answer;
   return result({ total_cost_usd: scene.greedy?.includes(id) ? cap : Math.min(scene.cost, cap), structured_output: answer });
