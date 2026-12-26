@@ -96,7 +96,7 @@ async function play({ role, prompt, cwd }) {
     case 'prover':
     case 'prover-cli': {
       const turn = scene.proofs?.[counted('proofs')] ?? scene.proof ?? 'pass';
-      if (role === 'prover' && turn !== 'novisit') await (await fetch(prompt.match(/http:\/\/localhost:\d+\//)[0])).text();
+      if (role === 'prover' && turn !== 'novisit') await visit(prompt.match(/http:\/\/localhost:\d+\//)[0]);
       const steps = [...prompt.matchAll(/^- (M\d+):/gm)].map((m) => ({ id: m[1], passed: true, saw: '`greet Ann` printed Hello Ann' }));
       if (turn === 'fail') Object.assign(steps[0], { passed: false, saw: 'A blank page\n# Greeter: Ready' });
       if (turn === 'missing') steps.pop();
@@ -106,10 +106,19 @@ async function play({ role, prompt, cwd }) {
     }
     case 'tester': {
       const url = prompt.match(/http:\/\/localhost:\d+\//)[0];
-      if (!scene.lazyTester) await (await fetch(url)).text();
+      if (!scene.lazyTester) await visit(url);
       const bugs = (scene.bugs?.[counted('looks')] ?? []).map((severity, i) => ({ title: `Bug ${severity} ${i}`, severity, shows_in_a_test: true, steps: ['open it'], expected: 'x', actual: 'y' }));
       return { opened: true, tried: ['opened it'], bugs, scores: { works: 8, design: 7, polish: 7 }, verdict: 'ok' };
     }
+  }
+}
+
+/** Opens the product. If it is gone, that must not read like an outage at Claude, which a run waits out for hours. */
+async function visit(url) {
+  try {
+    await (await fetch(url)).text();
+  } catch {
+    throw new Error('The stand-in could not open the product.');
   }
 }
 

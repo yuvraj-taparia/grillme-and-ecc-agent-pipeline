@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { createGit } from '../src/git.js';
 import { runGates, readScripts, runChecks } from '../src/gates.js';
-import { serve } from '../src/serve.js';
+import { freePort, serve } from '../src/serve.js';
 import { whoCanOpen, deployPreview, publish } from '../src/preview.js';
 import { createRun } from '../src/store.js';
 import { PRODUCT, fake, tmp, write } from './helpers.js';
@@ -136,4 +136,34 @@ test('a big answer on a closing connection arrives whole', async (t) => {
   const port = new URL(s.url).port;
   const got = await new Promise((ok) => { let n = 0; const c = net.connect(port, 'localhost', () => c.write('GET /big HTTP/1.1\r\nHost: x\r\n\r\n')); c.on('data', (d) => { n += d.length; c.pause(); setTimeout(() => c.resume(), 8); }); c.on('error', () => ok(n)).on('close', () => ok(n)); });
   assert.ok(got >= 30e6, `got ${got}`);
+});
+
+describe('a port that somebody else takes first', () => {
+  const taken = async (t) => {
+    const other = net.createServer((socket) => socket.destroy());
+    await new Promise((ok) => other.listen(0, ok));
+    t.after(() => other.close());
+    return other.address().port;
+  };
+
+  test('is not the fault of the product, which is started again on another one', async (t) => {
+    const ports = [await taken(t), await freePort()];
+    const site = await serve({ cwd: app(t, PRODUCT['serve.js']), pickPort: async () => ports.shift() });
+    t.after(() => site.stop());
+    assert.match(await (await fetch(site.url)).text(), /product/);
+    assert.equal(ports.length, 0);
+  });
+
+  test('is given up on after a few, with what the product said', async (t) => {
+    const port = await taken(t);
+    let picked = 0;
+    await assert.rejects(serve({ cwd: app(t, PRODUCT['serve.js']), pickPort: async () => (picked += 1, port) }), /stopped by itself[^]*EADDRINUSE/);
+    assert.equal(picked, 3);
+  });
+
+  test('is unlikely, because the system does not hand out the ones that are picked', async () => {
+    const ports = await Promise.all(Array.from({ length: 50 }, () => freePort()));
+    assert.ok(ports.every((p) => p >= 20000 && p < 32768), String(ports));
+    assert.ok(new Set(ports).size > 45);
+  });
 });

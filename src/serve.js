@@ -5,17 +5,29 @@ import { stripVTControlCharacters } from 'node:util';
 import { RunStopped } from './errors.js';
 import { safeEnv } from './proc.js';
 
-const listen = (server) =>
+const listen = (server, ...where) =>
   new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+    server.listen(...where, () => resolve(server.address().port));
   });
 
-async function freePort() {
-  const probe = net.createServer();
-  const port = await listen(probe);
-  await new Promise((ok) => probe.close(ok));
-  return port;
+const PORT_TRIES = 3;
+
+/**
+ * A port nobody is on. Not one the system hands out by itself (32768 and up): between finding it free and the
+ * product starting, somebody else could be given it, and their page would be taken for the product.
+ */
+export async function freePort() {
+  for (;;) {
+    const probe = net.createServer();
+    try {
+      const port = await listen(probe, 20000 + Math.floor(Math.random() * 12768));
+      await new Promise((ok) => probe.close(ok));
+      return port;
+    } catch (e) {
+      if (!['EADDRINUSE', 'EACCES'].includes(e.code)) throw e;
+    }
+  }
 }
 
 /** Ports a server says it is on. Many ignore PORT and pick their own. */
@@ -27,8 +39,8 @@ const connect = (port) => net.connect({ port, host: 'localhost', autoSelectFamil
  * Starts the built product and waits until its front page opens.
  * `visits()` counts connections made through `url`, so a tester cannot claim to have looked when it did not.
  */
-export async function serve({ cwd, signal, waitMs = 60_000 }) {
-  const wanted = await freePort();
+export async function serve({ cwd, signal, waitMs = 60_000, pickPort = freePort, tries = PORT_TRIES }) {
+  const wanted = await pickPort();
   let port = wanted;
   const child = spawn('npm', ['run', 'preview'], {
     cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...safeEnv(), PORT: String(wanted), CI: '1' },
@@ -71,15 +83,17 @@ export async function serve({ cwd, signal, waitMs = 60_000 }) {
       page = answer ?? page;
       if (page?.ok) break; // an API may answer first, with an error for its front page
     }
-    if (page?.ok) break;
+    const beaten = exited && /EADDRINUSE|address already in use/i.test(output); // whoever answers there is not the product
+    if (page?.ok && !beaten) break;
     if (exited || Date.now() > deadline || signal?.aborted) {
       await stop();
       if (signal?.aborted) throw new RunStopped();
+      if (beaten && tries > 1) return serve({ cwd, signal, waitMs, pickPort, tries: tries - 1 });
       const why = page ? `The front page answered with error ${page.status}.` : exited ? '"npm run preview" stopped by itself.' : `Nothing answered on PORT=${wanted}.`;
       throw new Error(`${why}\n${output}`);
     }
     await sleep(250);
   }
-  const doorPort = await listen(door);
+  const doorPort = await listen(door, 0, '127.0.0.1');
   return { url: `http://localhost:${doorPort}/`, visits: () => visits, stop, output: () => output };
 }
