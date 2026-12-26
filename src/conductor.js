@@ -361,17 +361,19 @@ async function critique(ctx) {
     const wrong = problems.filter((p) => p.severity === 'high' || (p.severity === 'medium' && FIXED_NOW.includes(p.plan))).map((p) => p.plan);
     const redo = restsOn(wrong);
     // What an author is told to fix is not passed on as a risk as well.
-    run.critique = { problems, redo, watch: problems.filter((p) => p.severity === 'medium' && !redo.includes(p.plan)) };
+    run.critique = { problems, redo, changed: [...redo], watch: problems.filter((p) => p.severity === 'medium' && !redo.includes(p.plan)) };
     saveRun(run);
     say(redo.length ? `The critics sent back: ${redo.join(', ')}` : `The plans hold up. ${problems.length} thing(s) to watch.`);
   }
   while (run.critique?.redo.length) {
     const [name] = run.critique.redo;
     const mine = run.critique.problems.filter((p) => p.plan === name);
+    const changed = PLANS[name].on.filter((n) => run.critique.changed?.includes(n));
     await write(ctx, name, [
-      mine.length
-        ? `You wrote this plan before. Before anything was built, people who did not write it found these problems. Fix each one that is right, and keep the rest of the plan as it was:\n\n${data('problems', mine.map((p) => `- [${p.severity}] ${p.problem} Fix: ${p.fix}`).join('\n'))}`
-        : 'You wrote this plan before, and a plan it rests on has changed since. Bring yours up to date, and change no more than that needs.',
+      `You wrote this plan before.${mine.length
+        ? ` Before anything was built, people who did not write it found these problems. Fix each one that is right, and keep the rest of the plan as it was:\n\n${data('problems', mine.map((p) => `- [${p.severity}] ${p.problem} Fix: ${p.fix}`).join('\n'))}` : ''}`,
+      // Both can be true. An author told only of their own mistakes leaves out what the other plans now promise.
+      ...(changed.length || !mine.length ? [`Plans yours rests on have changed since${changed.length ? `: ${changed.join(', ')}` : ''}. Bring yours up to date with everything they now say, and change no more than that needs.`] : []),
       data('your last plan', PLANS[name].doc(run)),
     ].join('\n\n'));
     run.critique.redo.shift();

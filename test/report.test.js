@@ -96,6 +96,15 @@ test('missing things are listed by title, and unanswered checks and a skipped lo
   assert.match(part(text, 'What it cost'), /\$4\.00 of \$30\.00[^]*2 hours/);
 });
 
+test('a look that was done but not repeated after the fixes is not called missing, and what it noted may be gone', (t) => {
+  const check = { passed: true, looks: [2], open: [], skipped: 'There was not enough money left for it.', missed: ['customer', 'security'], stale: true };
+  const text = writeReport(make(t, { verdict: 'Works, with parts missing', check, notes: ['(medium) No icon'] }));
+  assert.match(part(text, 'What is missing or was not checked'), /After the last fixes, the look by a customer was not repeated\.[^]*After the last fixes, the security review was not repeated\./);
+  assert.doesNotMatch(text, /was not done/);
+  assert.match(text, /- \(medium\) No icon \(seen before the last fixes, so it may be gone\)/);
+  assert.doesNotMatch(writeReport(make(t, { notes: ['(low) No icon'] })), /may be gone/);
+});
+
 test('a stop for money asks for a higher limit, and a stop with a fix says the fix first', (t) => {
   const money = writeReport(make(t, { outOfMoney: true }), { paused: 'The spending limit has been reached.' });
   const [, limit] = commands(part(money, 'Next step'))[0].match(/--budget (\d+)$/);

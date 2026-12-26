@@ -42,9 +42,20 @@ describe('the critic', { concurrency: 3 }, () => {
     const [, again] = s.calls().filter((c) => c.role === 'data-architect');
     assert.match(again.prompt, /The data plan forgets names\. Fix: Say names\.[^]*your last plan[^]*One name/);
     assert.match(s.calls().filter((c) => c.role === 'tech-lead')[1].prompt, /technical plan forgets names/);
-    assert.match(s.calls().filter((c) => c.role === 'planner')[1].prompt, /a plan it rests on has changed/);
+    assert.match(s.calls().filter((c) => c.role === 'planner')[1].prompt, /rests on have changed since/);
     assert.doesNotMatch(s.calls().find((c) => c.role === 'builder').prompt, /Risks to watch/, 'it was already told to the author');
     assert.equal(run.tickets.filter((x) => x.kind !== 'docs').length, 3, 'the tickets are replaced, not added to');
+  });
+
+  test('an author with mistakes of their own is also told that the plans theirs rests on have changed', async (t) => {
+    const s = whole(t, { critic: [problem('business', 'high'), problem('tickets', 'medium')] });
+    await s.go();
+    const again = s.calls().filter((c) => c.role === 'planner')[1].prompt;
+    assert.match(again, /The tickets plan forgets names\. Fix: Say names\./);
+    assert.match(again, /rests on have changed since[^\n]*business[^\n]*Bring yours up to date with everything they now say/);
+    const alone = whole(t, { critic: [problem('tickets', 'medium')] });
+    await alone.go();
+    assert.doesNotMatch(alone.calls().filter((c) => c.role === 'planner')[1].prompt, /rests on ha/, 'nothing else changed');
   });
 
   test('a mistake in the tickets goes back to the planner alone, since no builder can change a ticket', async (t) => {

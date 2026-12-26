@@ -44,4 +44,5 @@ If the job says the project already exists, there is no scaffold: read the code 
 only what changes, and let any ticket come first.
 
 `needs_a_human` lists anything only the owner can do, such as buying a domain. Leave it
-empty if there is nothing. Do not plan around things they have not got.
+empty if there is nothing. A question about the plan is yours to settle, not theirs, and
+whatever the other plans promise belongs in a ticket. Do not plan around things they have not got.

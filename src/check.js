@@ -32,6 +32,7 @@ async function lookAndFix(ctx) {
   delete run.check.skipped;
   delete run.check.short;
   delete run.check.missed;
+  delete run.check.stale;
   let raised;
   let seen;
   for (let stuck = 0; ; ) {
@@ -44,10 +45,11 @@ async function lookAndFix(ctx) {
       run.check.skipped = NO_MONEY;
       run.check.short = true;
       run.check.missed = ['customer', 'security'];
+      if (raised) run.check.stale = true; // what the last look noted was seen before these fixes
       run.check.open = run.check.open.filter((_, i) => raised?.[i].status !== 'done');
       run.check.passed = !serious(run.check.open);
       saveRun(run);
-      say('The wider look was not done.');
+      say(raised ? 'There was no money to look again after the fixes.' : 'The wider look was not done.');
       return;
     }
     const { bugs, skipped, short, missed } = looked;

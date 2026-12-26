@@ -199,6 +199,14 @@ test('when one of the two in the wider look runs out, what the other found is st
   assert.doesNotMatch(s.report(), /look by a customer was not done/);
 });
 
+test('when there is no money to look again after the fixes, the first look still counts as done', async (t) => {
+  const s = await setup(t, { bugs: [['high']], security: ['medium'], costs: { tester: 46.5 } }, { host: 'local', preview: 'local' });
+  const run = await s.go();
+  assert.deepEqual([run.check.looks, run.check.open, run.check.stale], [[1], [], true]);
+  assert.match(s.report(), /look by a customer was not repeated/);
+  assert.match(s.report(), /security medium \(seen before the last fixes/);
+});
+
 test('features worked on together stay out of the last quarter, and none outlives a more valuable one', async (t) => {
   const s = await setup(t, { cost: 0.5, greedy: ['T2', 'T3'], slowFor: 'T2' }, { budget: 16, host: 'local', preview: 'local' });
   const run = await s.go();

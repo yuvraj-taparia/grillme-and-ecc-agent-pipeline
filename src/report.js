@@ -42,9 +42,10 @@ const notProved = (run) => {
 function notLookedAt({ check }) {
   if (check?.looks?.length && !check.skipped) return [];
   const missed = check?.missed ?? ['customer', 'security']; // never started: the main job did not work
+  const not = (what) => (check?.looks?.length ? `After the last fixes, the ${what} was not repeated.` : `The ${what} was not done.`);
   return [
-    ...(missed.includes('customer') ? ['The wider look by a customer was not done.'] : []),
-    ...(missed.includes('security') ? ['The security review was not done.'] : []),
+    ...(missed.includes('customer') ? [not(check?.looks?.length ? 'look by a customer' : 'wider look by a customer')] : []),
+    ...(missed.includes('security') ? [not('security review')] : []),
   ];
 }
 
@@ -53,7 +54,7 @@ const problems = (run) => [
   ...(run.check?.skipped ? [`- ${notLookedAt(run).join(' ')} ${oneLine(run.check.skipped).slice(0, 200)}`] : []),
   ...missing(run).map((t) => `- Not finished: ${t.title}`),
   ...(run.check?.open ?? []).map((b) => `- (${b.severity}) ${b.title}`),
-  ...run.notes.map((n) => `- ${n}`),
+  ...run.notes.map((n) => `- ${n}${run.check?.stale ? ' (seen before the last fixes, so it may be gone)' : ''}`),
 ];
 
 const noStop = (text) => text.replace(/[.\s]+$/, '');

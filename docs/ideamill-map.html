@@ -72,8 +72,8 @@ dialog button{margin-top:20px;height:46px;padding:0 24px;border:0;border-radius:
 <div class="hud" id="hud" role="status"><div><b id="cost">$0.00</b><small id="where"></small></div><button id="skip" type="button">Skip to the end</button></div></main>
 <section class="pay"><div class="in"><h2>One developer costs over $100,000 a year. A run costs dollars.</h2>
 <div class="bar"><b>$135,980</b>Median yearly pay of one software developer in the US, May 2025<div style="width:100%"></div></div>
-<div class="bar"><b>About $9</b>One real run by the earlier, smaller team, at the same scale<div style="width:3px"></div></div>
-<p>These are not the same amount of work: a year of a person, against half an hour that built 4 of the 8 planned parts of a chores app. A normal team would also need a designer, a tester and a manager. Pay: <a href="https://www.bls.gov/ooh/computer-and-information-technology/software-developers.htm">US Bureau of Labor Statistics</a>. Run costs are Claude's own estimates from two test runs: the chores app, and the critic from a book club app. The agents marked New joined after that, so a run costs more now. That run also had no money left for the final customer and security look.</p></div></section>
+<div class="bar"><b>About $17</b>One real run by this team of 30, at the same scale<div style="width:3px"></div></div>
+<p>These are not the same amount of work: a year of a person, against about 40 minutes of agents working, which built 5 of the 8 planned parts of a packing-list app. A normal team would also need a designer, a tester and a manager. Pay: <a href="https://www.bls.gov/ooh/computer-and-information-technology/software-developers.htm">US Bureau of Labor Statistics</a>. Run costs are Claude's own estimates from that one run, which stopped adding parts near its $20 limit. There was no money left to look again after the last fixes.</p></div></section>
 <section class="why"><div class="in"><h2>How the team was chosen</h2><dl>
 <div><dt>Taken from real teams</dt><dd>The first roles followed <a href="https://webflow.com/blog/software-development-team-structure">Webflow's guide to team structure</a> and <a href="https://www.appmaking.com/ai-team">AppMaking's AI team</a>: product, architecture, design, development, testing, delivery and support.</dd></div>
 <div><dt>Trained and examined</dt><dd>Each agent has a handbook for its one job. In 18 exams with planted mistakes, covering 15 of the roles so far, the team got 59 of 59 marks. The same Claude with only a job title got 54.</dd></div>
@@ -121,20 +121,20 @@ const bot=k=>{const b=B[k];return `<svg viewBox="0 0 68 72" aria-hidden="true"><
 // id, title, text, usual team, crew, cost, line said, back text
 const S=[
 ['idea','Your idea','One sentence is enough.','','',0,''],
-['grill','Grill','You answer what you like. After 10 minutes it decides the rest.','Product manager','interviewer decider',.17,i=>`Who is “${i}” for, and what must it never get wrong?`],
-['research','Research','Competitors: what they do well, and where they fail.','Market researcher','scout',.25,()=>'I looked at who already does this. Here is what they miss.'],
-['business','Business and functional plan','Who it is for, why they would pick it, what it does.','Product owner','strategist',.13,()=>'Here is the one job it must do, in steps anyone can follow.'],
-['arch','Architecture and design','The parts, the data, every screen and the look.','Architects and designers','architect dataArch ux ui',.21,()=>'Few parts, plain choices, and a look of its own.'],
-['plan','Technical plan and tickets','How it is built, and in what order.','Tech lead, project manager','lead planner',.3,()=>'Main job first. Nice extras last, in case money runs out.'],
-['critic','Challenge the plans','Two fresh pairs of eyes, before any money goes into building.','Product owner, lead engineer','pcritic tcritic',.22,()=>'Ticket 5 can never pass before ticket 3. Swap them.','Mistakes go back to their author, once'],
+['grill','Grill','You answer what you like. After 10 minutes it decides the rest.','Product manager','interviewer decider',.09,i=>`Who is “${i}” for, and what must it never get wrong?`],
+['research','Research','Competitors: what they do well, and where they fail.','Market researcher','scout',.18,()=>'I looked at who already does this. Here is what they miss.'],
+['business','Business and functional plan','Who it is for, why they would pick it, what it does.','Product owner','strategist',.1,()=>'Here is the one job it must do, in steps anyone can follow.'],
+['arch','Architecture and design','The parts, the data, every screen and the look.','Architects and designers','architect dataArch ux ui',.46,()=>'Few parts, plain choices, and a look of its own.'],
+['plan','Technical plan and tickets','How it is built, and in what order.','Tech lead, project manager','lead planner',.54,()=>'Main job first. Nice extras last, in case money runs out.'],
+['critic','Challenge the plans','Two fresh pairs of eyes, before any money goes into building.','Product owner, lead engineer','pcritic tcritic',1.61,()=>'Ticket 5 can never pass before ticket 3. Swap them.','Mistakes go back to their author, once'],
 ['design','Design','One design for one ticket, made just in time.','UI, UX and back-end design','beDes feDes',0,n=>'Every state, every word on the screen, and how to prove it works.'],
 ['develop','Develop','A failing test first, then the code that passes it.','Developers, staff engineer','beDev feDev builder debugger',0,()=>'The test fails. Now I make it pass.'],
 ['checks','Checks','Types, lint, tests and build, in a clean copy.','DevOps, QA engineer','analyst',0,'','Fails? Back to design','The program runs the checks, so nobody can talk it out of a failed test. The analyst explains what failed.'],
 ['review','Review','Nobody approves their own work.','Senior developer, specialists','testEng reviewer iface dataR security',0,()=>'I did not write this, so I can be honest about it.','Serious problem? Back to design'],
-['merge','Added to the project','It goes in, and the next ticket starts.','DevOps','',7.44,'','','The program merges it. After 3 failed tries a ticket is set aside and reported.'],
-['prove','Prove the main job','Done for real, in a real browser.','QA engineer','prover',.1,()=>'I opened it, did every step, and wrote down what I saw.','Broken? Back to design, 2 rounds at most'],
-['try','Try everything','The whole product, used like a customer would.','QA tester, security engineer','tester security',0,()=>'What happens if I press it twice?','Problems? Back to design, 4 rounds at most'],
-['readme','README, then prove it again','Written only once the product is final. Then its commands are tried, and the main job is proved again.','Technical writer, QA engineer','writer docs prover',.47,()=>'Here is what it does, and what it does not do yet.','Broken by later work? Repaired, or you get the last version that worked'],
+['merge','Added to the project','It goes in, and the next ticket starts.','DevOps','',10.31,'','','The program merges it. After 3 failed tries a ticket is set aside and reported.'],
+['prove','Prove the main job','Done for real, in a real browser.','QA engineer','prover',.18,()=>'I opened it, did every step, and wrote down what I saw.','Broken? Back to design, 2 rounds at most'],
+['try','Try everything','The whole product, used like a customer would.','QA tester, security engineer','tester security',3.39,()=>'What happens if I press it twice?','Problems? Back to design, 4 rounds at most'],
+['readme','README, then prove it again','Written only once the product is final. Then its commands are tried, and the main job is proved again.','Technical writer, QA engineer','writer docs prover',.52,()=>'Here is what it does, and what it does not do yet.','Broken by later work? Repaired, or you get the last version that worked'],
 ['ship','Ship','A private preview link, and a report in plain words.','DevOps','',0,'','','The program decides: Ready, Works with parts missing, or Not working yet. Agents have no say in it.'],
 ['you','You publish','Nothing goes public without you.','','',0,''],
 ['later','Ask for a change','Run ideamill improve in its folder, and the same team starts again.','Support engineer','',0,'']];
@@ -174,7 +174,7 @@ async function start(){const me=++run,idea=$('idea').value.trim()||'Your idea';f
  await visit('design',{path:$('w-checks'),say:'That design is gone. Here is a better one.'});
  for(const id of ['develop','checks','review','merge','prove','try','readme','ship'])await visit(id,id==='checks'?{}:{});
  if(me!==run)return;const a=E('div','app');a.append(E('i'),E('p','',idea));R.ship.c.append(a);await visit('you',{ms:300});
- document.querySelectorAll('.say').forEach(e=>e.remove());$('where').textContent='What the measured steps cost in real test runs';$('skip').textContent='Play again';if(!calm)R.ship.r.scrollIntoView({block:'center',behavior:fast?'auto':'smooth'})}
+ document.querySelectorAll('.say').forEach(e=>e.remove());$('where').textContent='What each step cost in one real test run';$('skip').textContent='Play again';if(!calm)R.ship.r.scrollIntoView({block:'center',behavior:fast?'auto':'smooth'})}
 $('f').onsubmit=e=>{e.preventDefault();$('idea').blur();start()};$('skip').onclick=()=>{if($('skip').textContent==='Play again')start();else fast=true};
 draw();const ro=new ResizeObserver(draw);ro.observe(map);document.fonts?.ready.then(draw);
 }</script></body></html>

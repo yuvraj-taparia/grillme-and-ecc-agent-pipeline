@@ -111,8 +111,9 @@ repository. Leave the goal out and it finds its own.
   Claude subscription it counts toward your usage instead of being billed. In real runs, a
   countdown page went from one sentence to Ready for $6.22, a bill-splitting page needed more
   than the $12 it was given, and seven upgrades to ideamill itself took $14.58.
-  Those were before every part got its own design. With designs, a part of a shared chores
-  app cost about $1.85, of which the design was $0.45.
+  Those were before every part got its own design. The full team of 30 built 5 of the 8 planned
+  parts of a packing-list app for $17.38: about $3 for the plans and the critics, $2 for each
+  part, and $3 to try it out and fix what that turned up. It suggested $39 to finish the rest.
 - **What agents can touch.** Each one gets only the tools its job needs, and is refused
   when it tries to write files outside its own folder, push, merge or deploy. Tokens in your
   environment are hidden, and tools are pointed away from saved GitHub and Vercel sign-ins.
