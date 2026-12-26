@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The whole agent workflow</title>
+<meta name="claude:search" content="One large graph of ideamill's whole agentic workflow: all 30 AI agents as drawn robots, joined by arrows from your idea to a finished web app. Three areas, Plan, Build and Finish, with the loops that send work back in coral and their limits. Tap an agent to light up its arrows and read its job. Deep green look. Also an agent graph, flowchart, pipeline diagram or architecture map.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700;800&family=Inter:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--g:#00463c;--d:#00332c;--k:#00251f;--l:#e6f5c8;--c:#ff8a76;--y:#ffd84a;--w:#fff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--g);color:var(--l);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;color:var(--w);margin:0;line-height:1.08;font-weight:800}
+header{max-width:1312px;margin:auto;padding:36px 16px 20px}
+h1{font-size:clamp(32px,5vw,50px);letter-spacing:-.02em}
+header p{max-width:70ch;margin:12px 0 18px}
+button{font:inherit;cursor:pointer}
+.zoom{height:44px;padding:0 20px;border:0;border-radius:22px;background:var(--y);color:var(--k);font-weight:700}
+:focus-visible{outline:3px solid var(--w);outline-offset:3px}
+.scroll{overflow-x:auto;padding:0 16px 150px}
+#fit{margin:auto;position:relative}
+#stage{position:relative;width:1280px;height:1580px;transform-origin:0 0}
+#wires{position:absolute;inset:0;width:1280px;height:1580px;font:600 14px Inter,system-ui,sans-serif}
+.area{position:absolute;left:20px;width:1212px;border-radius:26px;background:var(--d)}
+.area.loop{background:var(--k)}
+.area h2{position:absolute;left:26px;top:20px;font-size:27px}.area p{position:absolute;left:26px;top:52px;margin:0;font-size:15px}
+#loop h2,#loop p{left:166px}.group{position:absolute;border:2px solid #2f6a5e;border-radius:20px}
+.group span{position:absolute;left:14px;top:-12px;background:var(--k);padding:0 8px;font-size:14px;color:#bcd6b9}
+.n{position:absolute;width:186px;height:66px;border-radius:16px;border:0;padding:4px 8px 4px 5px;display:flex;align-items:center;gap:7px;text-align:left;background:#0f6353;color:var(--l);font-size:12.5px;line-height:1.22;transition:opacity .2s,background .2s}
+.n svg{flex:none;width:50px;height:54px}.n b{display:block;color:var(--w);font-size:14.5px;line-height:1.15}
+button.n:hover,.n.on{background:#1c8570}.n.on{box-shadow:0 0 0 4px var(--y)}
+.n.you{background:var(--w);color:var(--d);border-radius:33px;padding:4px 18px}.n.you b{color:var(--d)}
+.n.prog{background:transparent;border:2px dashed #7fae9f;padding:4px 12px}
+.dim .n:not(.on):not(.near){opacity:.28}
+path.w{fill:none;stroke:var(--w);stroke-width:2.6;stroke-linejoin:round}
+path.c{fill:none;stroke:var(--c);stroke-width:2.6;stroke-linejoin:round}
+path.f{fill:none;stroke:var(--g);stroke-width:2.6;stroke-dasharray:3 21;animation:go 1.1s linear infinite}
+@keyframes go{to{stroke-dashoffset:-24}}
+.dim g:not(.on){opacity:.16}
+#wires text{fill:var(--w)}#wires text.c{fill:var(--c)}.dim #wires text{opacity:.3}#ip{flex:none;line-height:0}
+#info{position:fixed;left:16px;right:16px;bottom:16px;max-width:760px;margin:auto;background:var(--l);color:var(--d);border-radius:20px;padding:16px 64px 16px 18px;display:none;gap:16px;align-items:center;z-index:5;box-shadow:0 8px 0 #00130f}
+#info.on{display:flex}#info svg{flex:none;width:76px;height:80px}#info strong{font:800 22px/1.1 "Inter Tight",Inter,sans-serif;display:block}#info p{margin:4px 0 0;font-size:15px;line-height:1.4}
+#x{position:absolute;right:10px;top:10px;width:44px;height:44px;border:0;border-radius:22px;background:var(--d);color:var(--w);font-size:20px}
+@media(max-width:600px){#info svg{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body>
+<header><h1>All 30 agents, and how work moves between them</h1>
+<p>White arrows move your idea forward. Coral arrows send work back to be fixed, and each has a limit. Dashed boxes are the ordinary program: it runs the checks and decides, so no agent can approve its own work. Tap an agent to light up its arrows.</p>
+<button class="zoom" id="zoom" type="button">See the whole graph</button></header>
+<div class="scroll" id="scroll" tabindex="0" role="region" aria-label="Graph of the agent workflow"><div id="fit"><div id="stage">
+<div class="area" style="top:0;height:482px"><h2>Plan</h2></div>
+<div class="area loop" style="top:540px;height:628px" id="loop"><h2>Build: one loop for every ticket</h2><p>A ticket is one small part of the app. Up to 3 go round at once, and specialists only join tickets that need them.</p></div>
+<div class="area" style="top:1210px;height:366px"><h2>Finish</h2><p>The main job is proved before any extras are built, and again at the very end.</p></div>
+<div class="group" style="left:526px;top:660px;width:454px;height:178px"><span>Developers, picked to suit the ticket</span></div>
+<svg id="wires" viewBox="0 0 1280 1580" role="img" aria-label="Arrows from your idea through planning, a design and build loop for each ticket, and finishing, with coral arrows sending work back"></svg>
+</div></div></div>
+<div id="info" role="status"><span id="ip"></span><div id="it"></div><button id="x" type="button" aria-label="Close">×</button></div>
+<script>{
+const $=i=>document.getElementById(i);
+const B={
+interviewer:['Interviewer','Asks you 4 to 7 questions that matter',0,'#ffd84a','Q','Product manager','Opus',.75,'Asks one round of questions, each with its own recommended answer.','Read files only','Matt Pocock: grilling'],
+decider:['Decider','Answers what you skip, and logs why',1,'#8fd3c1','Y','Product manager','Opus',.75,'Decides anything you leave open after 10 minutes, and writes down the reason.','Read files only',''],
+scout:['Scout','Studies the competition',2,'#ffb09f','O','Market researcher','Sonnet',1.5,'Finds what competitors do well and badly, and picks what version one needs.','Read the web only, not your files',''],
+strategist:['Strategist','Who it is for, why, what it does',3,'#ffd84a','F','Product owner','Opus',1,'Writes the business and functional plan and the main job, step by step.','Read files only',''],
+architect:['Systems architect','The few parts, and how they talk',1,'#9ec9ff','T','Systems architect','Opus',1,'Decides the overall shape, and says no to every part that is not needed.','Read files only','Matt Pocock: codebase design'],
+dataArch:['Data architect','What is kept, and what must stay true',0,'#8fd3c1','D','Data architect','Opus',.75,'Decides what is stored, the rules it must obey, and what happens when two people save at once.','Read files only','ECC: database reviewer','n'],
+ux:['UX designer','Every screen, every state, every word',3,'#ffb09f','C','UX designer','Opus',.75,'Finds the shortest way through, and writes what the screen says when things go wrong.','Read files only','','n'],
+ui:['UI designer','Colour, type and character',2,'#d9b8ff','P','UI designer','Opus',.75,'Gives the product a look taken from its own subject, with exact colours and sizes.','Read files only','','n'],
+lead:['Tech lead','Libraries, modules and risks',1,'#ffd84a','F','Tech lead','Opus',1,'Turns the plans into choices builders can follow, and finds the technical risks early.','Read files only','Matt Pocock: codebase design','n'],
+planner:['Planner','Splits the work into tickets',0,'#8fd3c1','L','Project manager','Opus',2,'Orders the tickets so each one can be built and checked, main job first.','Read files only','Matt Pocock: to tickets'],
+pcritic:['Product critic','Is this worth building?',2,'#ff8a76','X','Product owner','Opus',.75,'Speaks for you. Reads every plan without having written any, and looks for what you would be angry not to get.','Read files only','','n'],
+tcritic:['Technical critic','Will it work as written?',1,'#ff8a76','X','Lead engineer','Opus',.75,'Breaks the plans on paper: wrong order, two people at once, a year of use.','Read files only','','n'],
+beDes:['Back-end designer','Rules, data, and every way to say no',0,'#9ec9ff','D','Back-end engineer','Opus',.75,'Designs what happens behind the screen for one ticket. If a try fails, it designs again.','Read files only','Matt Pocock: codebase design','n'],
+feDes:['Front-end designer','UX and UI for this one ticket',3,'#d9b8ff','P','UI and UX designer','Opus',.75,'Designs what the person sees and does, on top of the back-end design.','Read files only','ECC: accessibility architect','n'],
+beDev:['Back-end developer','Builds the rules and the storage',0,'#8fd3c1','H','Back-end developer','Sonnet',2.5,'Goes first on a ticket that needs both sides, tests first.','Change its own folder. Never push, merge or deploy','Matt Pocock: test-first guides','n'],
+feDev:['Front-end developer','Builds the screen on top',3,'#ffb09f','H','Front-end developer','Sonnet',2.5,'Follows in the same folder, so every ticket is still one whole slice.','Change its own folder. Never push, merge or deploy','Matt Pocock: test-first guides. ECC: React reviewer','n'],
+builder:['Full-stack builder','Starts the project, fixes reviews',1,'#ffd84a','H','Full-stack developer','Sonnet',3,'Builds the first ticket, and puts right what reviewers find, on both sides.','Change its own folder. Never push, merge or deploy','Matt Pocock: test-first guides'],
+debugger:['Debugger','Finds the cause, fixes that',0,'#ff8a76','W','Staff engineer','Opus',3,'Takes over when a check fails, two pieces collide or a customer finds a bug.','Change its own folder. Never push, merge or deploy','Matt Pocock: diagnosing bugs'],
+analyst:['Failure analyst','Says why it failed',2,'#ffd84a','O','QA engineer','Sonnet',.5,'Finds the first real error and the line that caused it, so the next design starts from the cause.','Read files only','','n'],
+testEng:['Test engineer','Would these tests notice a mistake?',0,'#ffd84a','G','Test engineer','Sonnet',.5,'Checks that passing means something: every promise needs a test that would fail without it.','Read the change only','ECC: PR test analyzer','n'],
+reviewer:['Two reviewers','One checks the plan, one the code',2,'#9ec9ff','G','Senior developer','Sonnet',.75,'Two separate sessions that see the work cold. A serious finding sends it back.','Read the change only','ECC: silent failure hunter, TypeScript reviewer. Matt Pocock: code review'],
+iface:['Interface specialist','Keyboard, phone, screen reader',3,'#d9b8ff','E','Accessibility and UX specialist','Sonnet',.75,'Joins when a ticket changes what people see, and checks that everyone can use it.','Read the change only','ECC: accessibility architect, React reviewer'],
+dataR:['Data specialist','Nothing lost, nothing leaked',1,'#8fd3c1','D','Database engineer','Sonnet',.75,'Joins when a ticket changes what is stored, saved or sent.','Read the change only','ECC: database reviewer'],
+security:['Security reviewer','Looks for ways it could hurt people',0,'#ffb09f','S','Security engineer','Sonnet',1,'Reads sensitive tickets, and the whole product at the end.','Read files and check packages','ECC: security reviewer'],
+prover:['Prover','Does the main job in a real browser',2,'#ffd84a','C','QA engineer','Sonnet',1,'Performs the main job step by step. The program counts its visits, so it cannot pretend.','Use the browser, never see the code',''],
+tester:['Customer','Uses everything, and is hard to please',3,'#ffb09f','U','QA tester','Sonnet',2,'Uses the product like a customer and reports what is broken or ugly.','Use the browser, never see the code','ECC: GAN evaluator'],
+docs:['README tester','Tries every command in it',2,'#8fd3c1','Y','Technical writer','Sonnet',.75,'New here, with only that page. Runs what it says and sends back anything untrue.','Run commands, change nothing','','n'],
+writer:['Writer','Writes the README, once it is final',1,'#d9b8ff','N','Technical writer','Sonnet',1,'Explains the finished product, including what it does not do yet.','Change documents only',''],
+proverCli:['Command-line prover','The same proof, with no web page',2,'#9ec9ff','C','QA engineer','Sonnet',1,'Performs the main job at the command line, for projects that have no web page.','Run commands, change nothing',''],
+user:['Project user','Tries a project with no web page',3,'#8fd3c1','U','QA tester','Sonnet',2,'Uses a project that has no page the way its owner would, and reports what is broken.','Run commands, change nothing','']};
+const T={Q:'<text x="50" y="61" font-size="20" font-weight="800" text-anchor="middle" fill="#00251f">?</text>',Y:'<path d="M44 55l5 5 9-11" class="t"/>',O:'<circle cx="48" cy="53" r="6" class="t"/><path d="M52 58l6 6" class="t"/>',F:'<path d="M44 64V46h13l-3 5 3 5H44" class="t"/>',T:'<path d="M43 62l8-17 8 17M46 56h10" class="t"/>',L:'<path d="M44 48h14M44 54h14M44 60h9" class="t"/>',X:'<path d="M45 48l12 12M57 48L45 60" class="t"/>',P:'<path d="M44 62l2-6 9-10 4 4-9 10z" class="t"/>',H:'<path d="M45 49h12M51 49v15" class="t" stroke-width="5"/>',W:'<ellipse cx="51" cy="56" rx="5" ry="6" class="t"/><path d="M43 52l4 2M43 60l4-1M59 52l-4 2M59 60l-4-1" class="t"/>',G:'<path d="M43 47h16v13H43zM47 53l3 3 5-6" class="t"/>',E:'<path d="M42 54q9-10 18 0q-9 10-18 0" class="t"/><circle cx="51" cy="54" r="2.5" fill="#00251f"/>',D:'<ellipse cx="51" cy="48" rx="7" ry="3" class="t"/><path d="M44 48v12q7 5 14 0V48" class="t"/>',S:'<path d="M51 45l8 3v6q-1 7-8 10q-7-3-8-10v-6z" class="t"/>',C:'<path d="M46 46v16l4-4 3 6 3-1-3-6h6z" class="t"/>',U:'<path d="M51 62q-9-6-8-11q3-5 8 0q5-5 8 0q1 5-8 11" class="t"/>',N:'<path d="M45 46h12v17H45zM48 51h6M48 56h6" class="t"/>'};
+
+const HEAD=['<rect x="13" y="17" width="38" height="30" rx="15"','<rect x="13" y="17" width="38" height="30" rx="6"','<path d="M22 17h20l10 15-10 15H22L12 32z"','<path d="M13 47V34a19 18 0 0 1 38 0v13z"'];
+const bot=k=>{const b=B[k];return `<svg viewBox="0 0 68 72" aria-hidden="true"><style>.t{fill:none;stroke:#00251f;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}</style><path d="M32 17V9" stroke="${b[3]}" stroke-width="3"/><circle cx="32" cy="7" r="4.5" fill="${b[3]}"/><path d="M17 70q0-19 15-19t15 19z" fill="${b[3]}" opacity=".62"/>${HEAD[b[2]]} fill="${b[3]}"/><rect x="18" y="25" width="28" height="13" rx="6.5" fill="#00251f"/><g class="eye"><circle cx="26" cy="31.5" r="3.6" fill="#fff"/><circle cx="38" cy="31.5" r="3.6" fill="#fff"/></g><circle cx="51" cy="55" r="15" fill="#fff"/>${T[b[4]]}</svg>`};
+
+const X=[70,306,542,778,1014];
+// id, column, y, and for boxes that are not agents: kind, name, text
+const N=[['idea',0,72,'you','Your idea','One sentence'],['interviewer',1,72],['decider',2,72],['scout',3,72],['strategist',4,72],
+['architect',4,196],['dataArch',3,172],['ux',3,252],['ui',2,252],['lead',1,212],['planner',0,212],['pcritic',1,376],['tcritic',2,376],
+['beDes',0,716],['feDes',1,716],['beDev',2,680],['feDev',3,680],['builder',2,760],['debugger',3,760],
+['checks',4,716,'prog','Checks','Types, lint, tests, build'],['analyst',3,858],
+['reviewer',0,970],['testEng',1,970],['iface',2,970],['dataR',3,970],['security',4,970],
+['judge',2,1082,'prog','Anything serious?','The program decides'],['merge',4,1082,'prog','Added to the app','Next ticket starts'],
+['prover',4,1258],['proverCli',4,1332],['tester',3,1258],['user',3,1332],['sec2',2,1295,'again','security','Now the whole app'],['writer',1,1295],['docs',0,1295],
+['prove2',0,1474,'again','prover','Proves it once more'],['verdict',1,1474,'prog','Verdict','Ready, or what is missing'],['ship',2,1474,'prog','Report and preview','A private link and plain words'],
+['pub',3,1474,'you','You publish','Nothing is public without you'],['change',4,1474,'you','Ask for a change','The same team starts again']];
+const SHORT={interviewer:'Asks you what matters',dataArch:'What is stored, and how',ux:'Every screen and state',architect:'The parts, how they talk',beDes:'Rules and data',feDes:'What people see and do',beDev:'Rules and storage',feDev:'The screen on top',builder:'Starts it, fixes reviews',iface:'Easy for everyone to use',security:'Can it hurt anyone?',tester:'Uses it, hard to please',proverCli:'When there is no page',user:'When there is no page',writer:'README, once it is final'};
+const P={},stage=$('stage');
+for(const [id,c,y,k,name,x] of N){const a=k==='again'?B[name]:B[id],e=document.createElement(a?'button':'div');
+ e.className='n '+(k&&k!=='again'?k:'');e.style.cssText=`left:${X[c]}px;top:${y}px`;e.dataset.id=id;
+ if(a){e.type='button';e.innerHTML=bot(k?name:id)+`<span><b>${a[0]}${k?', again':''}</b>${k?x:SHORT[id]||a[1]}</span>`;e.onclick=()=>pick(id,k?name:id)}
+ else e.innerHTML=`<span><b>${name}</b>${x}</span>`;
+ stage.append(e);P[id]=e}
+// colour, path, the boxes it joins
+const W=[
+['w','M256 105H303','idea interviewer'],['w','M492 105H539','interviewer decider'],['w','M728 105H775','decider scout'],['w','M964 105H1011','scout strategist'],
+['w','M1107 138V193','strategist architect'],['w','M1014 229H990V205H967','architect dataArch'],['w','M1014 229H990V285H967','architect ux'],
+['w','M778 285H731','ux ui'],['w','M778 205H516V245H495','dataArch lead'],['w','M542 285H516V245H495','ui lead'],['w','M306 245H259','lead planner'],
+['w','M163 278V346H399V373','planner pcritic'],['w','M163 278V346H635V373','planner tcritic'],
+['c','M492 409H542','pcritic tcritic',1],['c','M728 409H1256V105H1203','pcritic tcritic strategist'],['c','M728 409H1256V229H1203','pcritic tcritic architect'],
+['w','M399 442V520H163V713','pcritic beDes'],['w','M635 442V520H163V713','tcritic beDes'],
+['w','M256 749H303','beDes feDes'],['w','M492 749H523','feDes beDev feDev builder debugger'],['w','M728 713H775','beDev feDev'],
+['w','M980 749H1011','beDev feDev builder debugger checks'],
+['c','M1054 782V891H967','checks analyst'],['c','M778 891H163V785','analyst beDes'],
+...[0,1,2,3,4].map(i=>['w',`M1140 782V944H${X[i]+93}V967`,'checks '+['reviewer','testEng','iface','dataR','security'][i]]),
+...[0,1,2,3,4].map(i=>['w',`M${X[i]+93} 1036V1058H635V1079`,['reviewer','testEng','iface','dataR','security'][i]+' judge']),
+['c','M542 1115H44V749H67','judge beDes'],['w','M728 1115H1011','judge merge'],
+['w','M1107 1148V1255','merge prover proverCli'],['c','M1200 1291H1256V1132H1235','prover proverCli'],
+['w','M1014 1291H967','prover tester'],['w','M1014 1365H967','proverCli user'],['c','M871 1258V1171','tester sec2 user'],
+['w','M778 1291H754V1328H731','tester sec2'],['w','M778 1365H754V1328H731','user sec2'],
+['w','M542 1328H495','sec2 writer'],['w','M306 1328H259','writer docs'],['w','M163 1361V1471','docs prove2'],
+['w','M256 1507H303','prove2 verdict'],['w','M492 1507H539','verdict ship'],['w','M728 1507H775','ship pub'],['w','M964 1507H1011','pub change']];
+const L=[['c',750,398,'A real mistake goes back to its author, once'],['c',182,880,'Failed: the old design is thrown away. Design it again, 3 tries at most'],
+['w',1150,860,'Passed'],['c',64,1104,'Yes: back to Design, 3 tries at most'],['w',745,1104,'No: it goes in'],
+['c',857,1195,'Problems: back to Design, 4 rounds at most','end'],['c',1120,1186,'Broken: design'],['c',1120,1203,'again, 2 rounds'],
+['w',182,1424,'If later work broke it, it is repaired, or you get the last version that worked']];
+$('wires').innerHTML=`<defs>${['w','c'].map(k=>`<marker id="a${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="${k==='w'?'#fff':'#ff8a76'}"/></marker>`).join('')}</defs>`+
+ W.map(([k,d,j,bare])=>`<g data-j="${j}"><path class="${k}" d="${d}" ${bare?'':`marker-end="url(#a${k})"`}/><path class="f" d="${d}"/></g>`).join('')+
+ L.map(([k,x,y,t,a])=>`<text class="${k}" x="${x}" y="${y}" text-anchor="${a||'start'}">${t}</text>`).join('');
+const clear=()=>{stage.classList.remove('dim');document.querySelectorAll('.on,.near').forEach(e=>e.classList.remove('on','near'));$('info').classList.remove('on')};
+function pick(id,k){const was=P[id].classList.contains('on');clear();if(was)return;stage.classList.add('dim');P[id].classList.add('on');
+ for(const g of document.querySelectorAll('#wires g')){const j=g.dataset.j.split(' ');if(j.includes(id)){g.classList.add('on');j.forEach(i=>P[i]!==P[id]&&P[i].classList.add('near'))}}
+ const a=B[k];$('ip').innerHTML=bot(k);$('it').innerHTML=`<strong>${a[0]}</strong><p>${a[8]}</p><p><b>May:</b> ${a[9]}. <b>Runs on:</b> ${a[6]}, up to $${a[7].toFixed(2)} a turn.${a[10]?` <b>Learns from:</b> ${a[10]}.`:''}</p>`;$('info').classList.add('on')}
+$('x').onclick=clear;addEventListener('keydown',e=>e.key==='Escape'&&clear());
+let whole=null;
+const size=()=>{const room=$('scroll').clientWidth-32,fit=Math.min(1,room/1280),z=(whole??room>=1000)?fit:1;
+ stage.style.transform=`scale(${z})`;$('fit').style.width=1280*z+'px';$('fit').style.height=1580*z+'px';
+ $('zoom').hidden=fit===1;$('zoom').textContent=z===1?'See the whole graph':'Make it bigger'};
+$('zoom').onclick=()=>{whole=!(whole??$('scroll').clientWidth-32>=1000);size()};
+const ro=new ResizeObserver(size);ro.observe($('scroll'));size();
+}</script></body></html>

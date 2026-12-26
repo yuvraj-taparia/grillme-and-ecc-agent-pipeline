@@ -11,6 +11,7 @@ ideamill make "a page that splits a restaurant bill between friends"
 ## What happens
 
 For a picture of the whole team at work, download `docs/ideamill-map.html` and open it in a browser.
+[`docs/ideamill-graph.html`](docs/ideamill-graph.html) is one graph of all 30 agents and every arrow between them.
 
 | Step | Who | What you get |
 |---|---|---|
